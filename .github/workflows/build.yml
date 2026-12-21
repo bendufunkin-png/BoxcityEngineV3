@@ -5,16 +5,50 @@ on:
   push:
     branches: [ main ]
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repo
+        uses: actions/checkout@v4
 
       - name: Setup Haxe
         uses: krdlab/setup-haxe@v1
         with:
           haxe-version: '4.3.4'
+
+      - name: Check Project.xml dependencies
+        working-directory: BoxcityEngineV3
+        shell: pwsh
+        run: |
+          if (Test-Path "Project.xml") {
+            Select-String -Path "Project.xml" -Pattern "<haxelib" | ForEach-Object { $_.Line.Trim() }
+          }
+
+      - name: Install Haxelibs and Lime
+        working-directory: BoxcityEngineV3
+        shell: pwsh
+        run: |
+          $haxelibDir = Join-Path $env:RUNNER_TEMP "haxelib"
+          New-Item -ItemType Directory -Force -Path $haxelibDir | Out-Null
+          haxelib setup $haxelibDir
+
+          $libs = @(
+            'lime',
+            'openfl',
+            'flixel',
+            'flixel-addons',
+            'flixel-ui',
+            'hscript'
+          )
+          foreach ($lib in $libs) {
+            haxelib install $lib --always
+          }
+          haxelib run lime setup -y
 
       - name: Build Windows EXE
         working-directory: BoxcityEngineV3
@@ -24,13 +58,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: BoxcityEngineV3-Windows
-          path: BoxcityEngineV3/export/release/windows/bin/
-          if-no-files-found: warn
+          path: BoxcityEngineV3/export/release/windows/bin/**
+          if-no-files-found: error
 
   build-android:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repo
+        uses: actions/checkout@v4
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -38,10 +73,39 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Setup Haxe
         uses: krdlab/setup-haxe@v1
         with:
           haxe-version: '4.3.4'
+
+      - name: Check Project.xml dependencies
+        working-directory: BoxcityEngineV3
+        run: |
+          if [ -f "Project.xml" ]; then
+            grep -n "<haxelib" Project.xml || true
+          fi
+
+      - name: Install Haxelibs and configure Lime Android
+        working-directory: BoxcityEngineV3
+        run: |
+          HAXELIB_DIR="$RUNNER_TEMP/haxelib"
+          mkdir -p "$HAXELIB_DIR"
+          haxelib setup "$HAXELIB_DIR"
+
+          for lib in lime openfl flixel flixel-addons flixel-ui hscript; do
+            haxelib install "$lib" --always
+          done
+
+          haxelib run lime setup -y
+          if [ -n "${ANDROID_SDK_ROOT:-$ANDROID_HOME}" ]; then
+            haxelib run lime config ANDROID_SDK "${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          fi
+          if [ -n "${ANDROID_NDK_HOME:-}" ]; then
+            haxelib run lime config ANDROID_NDK "$ANDROID_NDK_HOME"
+          fi
 
       - name: Build Android APK
         working-directory: BoxcityEngineV3
@@ -52,6 +116,5 @@ jobs:
         with:
           name: BoxcityEngineV3-Android-APKs
           path: |
-            BoxcityEngineV3/export/release/android/bin/**/*.apk
-            BoxcityEngineV3/export/debug/android/bin/**/*.apk
-          if-no-files-found: warn
+            BoxcityEngineV3/export/**/android/bin/**/*.apk
+          if-no-files-found: error
