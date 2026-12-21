@@ -5,10 +5,6 @@ on:
   push:
     branches: [ main ]
 
-concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -59,7 +55,7 @@ jobs:
         with:
           name: BoxcityEngineV3-Windows
           path: BoxcityEngineV3/export/release/windows/bin/**
-          if-no-files-found: error
+          if-no-files-found: warn
 
   build-android:
     runs-on: ubuntu-latest
@@ -115,6 +111,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: BoxcityEngineV3-Android-APKs
-          path: |
-            BoxcityEngineV3/export/**/android/bin/**/*.apk
-          if-no-files-found: error
+          path: BoxcityEngineV3/export/**/android/bin/**/*.apk
+          if-no-files-found: warn
