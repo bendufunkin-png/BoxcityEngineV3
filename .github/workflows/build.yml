@@ -11,31 +11,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Extract zip if present
+        shell: pwsh
+        run: |
+          if (Test-Path "BoxcityEngineV3_Full_PreAlpha.zip") {
+            Expand-Archive -Path "BoxcityEngineV3_Full_PreAlpha.zip" -DestinationPath ".extracted" -Force
+          }
+
       - name: Locate Project.xml
         shell: pwsh
         id: locate_xml
         run: |
           $xml = Get-ChildItem -Recurse -Filter "Project.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $xml) {
-            Write-Warning "Project.xml not found anywhere in repository"
-            "found=false" >> $env:GITHUB_OUTPUT
-          } else {
-            Write-Host "Found Project.xml at: $($xml.FullName)"
-            "found=true" >> $env:GITHUB_OUTPUT
-            "project_dir=$($xml.DirectoryName)" >> $env:GITHUB_OUTPUT
+            Write-Error "Project.xml not found anywhere in the repo (or inside the zip)."
+            exit 1
           }
+          Write-Host "Found Project.xml at: $($xml.FullName)"
+          "project_dir=$($xml.DirectoryName)" >> $env:GITHUB_OUTPUT
 
       - name: Setup Haxe
-        if: steps.locate_xml.outputs.found == 'true'
         uses: krdlab/setup-haxe@v1
         with:
           haxe-version: '4.3.4'
 
       - name: Install Haxelibs
-        if: steps.locate_xml.outputs.found == 'true'
         shell: pwsh
-        id: install_libs
-        continue-on-error: true
         run: |
           $dir = Join-Path $env:RUNNER_TEMP "haxelib"
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -46,9 +47,7 @@ jobs:
           haxelib run lime setup -y
 
       - name: Build Windows EXE
-        if: steps.locate_xml.outputs.found == 'true' && steps.install_libs.outcome == 'success'
         shell: pwsh
-        continue-on-error: true
         run: |
           Push-Location "${{ steps.locate_xml.outputs.project_dir }}"
           haxelib run lime build windows -release
@@ -69,43 +68,42 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Extract zip if present
+        run: |
+          if [ -f "BoxcityEngineV3_Full_PreAlpha.zip" ]; then
+            rm -rf .extracted
+            mkdir -p .extracted
+            unzip -q -o BoxcityEngineV3_Full_PreAlpha.zip -d .extracted
+          fi
+
       - name: Locate Project.xml
         id: locate_xml
         run: |
           XML_PATH=$(find . -iname "project.xml" 2>/dev/null | head -n 1)
           if [ -z "$XML_PATH" ]; then
-            echo "::warning::Project.xml not found anywhere in repository"
-            echo "found=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "Found Project.xml at: $XML_PATH"
-            echo "found=true" >> "$GITHUB_OUTPUT"
-            echo "project_dir=$(dirname "$XML_PATH")" >> "$GITHUB_OUTPUT"
+            echo "::error::Project.xml not found anywhere in the repo (or inside the zip)."
+            exit 1
           fi
+          echo "Found Project.xml at: $XML_PATH"
+          echo "project_dir=$(dirname "$XML_PATH")" >> "$GITHUB_OUTPUT"
 
       - name: Setup Java
-        if: steps.locate_xml.outputs.found == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
       - name: Setup Android SDK
-        if: steps.locate_xml.outputs.found == 'true'
         uses: android-actions/setup-android@v3
-        continue-on-error: true
         with:
           api-level: 33
 
       - name: Setup Haxe
-        if: steps.locate_xml.outputs.found == 'true'
         uses: krdlab/setup-haxe@v1
         with:
           haxe-version: '4.3.4'
 
       - name: Install Haxelibs & Configure Lime
-        if: steps.locate_xml.outputs.found == 'true'
-        id: install_libs
-        continue-on-error: true
         run: |
           DIR="$RUNNER_TEMP/haxelib"
           mkdir -p "$DIR"
@@ -124,8 +122,6 @@ jobs:
           EOF
 
       - name: Build Android APK
-        if: steps.locate_xml.outputs.found == 'true' && steps.install_libs.outcome == 'success'
-        continue-on-error: true
         run: |
           (cd "${{ steps.locate_xml.outputs.project_dir }}" && haxelib run lime build android -release)
 
