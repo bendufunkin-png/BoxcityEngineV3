@@ -1,170 +1,186 @@
-name: Build Boxcity Engine V3
+package;
 
-on:
-  workflow_dispatch:
-  push:
-    branches: [ main ]
+import flixel.FlxG;
+import flixel.FlxSprite;
+import flixel.FlxState;
+import flixel.text.FlxText;
+import flixel.util.FlxColor;
+import haxe.Json;
+import haxe.io.Path;
 
-jobs:
-  build-windows:
-    runs-on: windows-latest
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
+#if sys
+import sys.FileSystem;
+import sys.io.File;
+#end
 
-      - name: Extract BoxcityEngineV3 zip
-        shell: pwsh
-        run: |
-          if (Test-Path "BoxcityEngineV3_Full_PreAlpha.zip") {
-            Expand-Archive -Path "BoxcityEngineV3_Full_PreAlpha.zip" -DestinationPath ".extracted" -Force
-          }
-          $xml = Get-ChildItem -Path ".extracted" -Recurse -Filter "Project.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $xml) {
-            $xml = Get-ChildItem -Recurse -Filter "Project.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
-          }
-          if (-not $xml) {
-            Write-Error "Project.xml not found"
-            exit 1
-          }
-          Write-Output "PROJECT_DIR=$($xml.DirectoryName)" >> $env:GITHUB_ENV
+typedef ModEntry = {
+	var folder:String;
+	var name:String;
+	var description:String;
+	var path:String;
+}
 
-      - name: Setup Haxe
-        uses: krdlab/setup-haxe@v1
-        with:
-          haxe-version: '4.3.4'
+class WeekBoxState extends FlxState
+{
+	var mods:Array<ModEntry> = [];
+	var curSelected:Int = 0;
+	var listTexts:Array<FlxText> = [];
+	var descText:FlxText;
+	var statusText:FlxText;
+	var modsRoot:String = "mods";
 
-      - name: Install Haxelibs
-        shell: pwsh
-        run: |
-          $haxelibDir = Join-Path $env:RUNNER_TEMP "haxelib"
-          New-Item -ItemType Directory -Force -Path $haxelibDir | Out-Null
-          haxelib setup $haxelibDir
-          foreach ($lib in @('lime', 'openfl', 'flixel', 'flixel-addons', 'flixel-ui', 'hscript')) {
-            haxelib install $lib --always
-          }
-          haxelib run lime setup -y
+	override public function create():Void
+	{
+		super.create();
+		bgColor = 0xFF12121A;
 
-      - name: Build Windows EXE
-        shell: pwsh
-        run: |
-          $logPath = Join-Path $env:RUNNER_TEMP "win-build.log"
-          Push-Location $env:PROJECT_DIR
-          haxelib run lime build windows -release -verbose 2>&1 | Tee-Object -FilePath $logPath
-          $code = $LASTEXITCODE
-          Pop-Location
-          if ($code -ne 0) {
-            Write-Host "=== LAST 60 LINES ==="
-            Get-Content $logPath -Tail 60
-          }
-          exit $code
+		var title = new FlxText(40, 28, FlxG.width - 80, "BOXCITY WEEKBOX", 36);
+		title.color = 0xFFFFB74D;
+		add(title);
 
-      - name: Upload Windows Build
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: BoxcityEngineV3-Windows
-          path: |
-            .extracted/**/export/**/windows/bin/**
-            export/**/windows/bin/**
-          if-no-files-found: warn
+		var subtitle = new FlxText(40, 76, FlxG.width - 80, "UP/DOWN: Select Mod  |  ENTER: Play Mod  |  E: Open Engine", 18);
+		subtitle.color = 0xFFB0BEC5;
+		add(subtitle);
 
-      - name: Upload Windows Log
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: BoxcityEngineV3-Windows-Log
-          path: ${{ runner.temp }}/win-build.log
-          if-no-files-found: warn
+		var panel = new FlxSprite(40, 120);
+		panel.makeGraphic(560, 440, 0xFF1E1E2E);
+		add(panel);
 
-  build-android:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
+		var infoPanel = new FlxSprite(630, 120);
+		infoPanel.makeGraphic(610, 440, 0xFF1E1E2E);
+		add(infoPanel);
 
-      - name: Extract BoxcityEngineV3 zip
-        run: |
-          if [ -f "BoxcityEngineV3_Full_PreAlpha.zip" ]; then
-            rm -rf .extracted
-            mkdir -p .extracted
-            unzip -q -o BoxcityEngineV3_Full_PreAlpha.zip -d .extracted
-          fi
-          XML_PATH=$(find .extracted -iname "project.xml" 2>/dev/null | head -n 1)
-          if [ -z "$XML_PATH" ]; then
-            XML_PATH=$(find . -maxdepth 4 -iname "project.xml" 2>/dev/null | head -n 1)
-          fi
-          if [ -z "$XML_PATH" ]; then
-            echo "::error::Project.xml not found"
-            exit 1
-          fi
-          echo "PROJECT_DIR=$(dirname "$XML_PATH")" >> "$GITHUB_ENV"
+		descText = new FlxText(660, 150, 550, "", 22);
+		descText.color = FlxColor.WHITE;
+		add(descText);
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '17'
+		statusText = new FlxText(40, 590, FlxG.width - 80, "Scanning mods/...", 20);
+		statusText.color = 0xFF81C784;
+		add(statusText);
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        continue-on-error: true
-        with:
-          api-level: 33
+		loadMods();
+		buildList();
+		updateSelection();
+	}
 
-      - name: Setup Haxe
-        uses: krdlab/setup-haxe@v1
-        with:
-          haxe-version: '4.3.4'
+	function loadMods():Void
+	{
+		mods = [];
+		#if sys
+		var candidateDirs = ["mods"];
+		#if android
+		var appStorage = lime.system.System.applicationStorageDirectory;
+		if (appStorage != null && appStorage.length > 0)
+			candidateDirs.unshift(Path.join([appStorage, "mods"]));
+		#end
 
-      - name: Install Haxelibs & Configure Lime Android
-        run: |
-          HAXELIB_DIR="$RUNNER_TEMP/haxelib"
-          mkdir -p "$HAXELIB_DIR"
-          haxelib setup "$HAXELIB_DIR"
-          for lib in lime openfl flixel flixel-addons flixel-ui hscript; do
-            haxelib install "$lib" --always
-          done
-          haxelib run lime setup -y
+		var foundDir:String = null;
+		for (dir in candidateDirs)
+		{
+			if (FileSystem.exists(dir) && FileSystem.isDirectory(dir))
+			{
+				foundDir = dir;
+				break;
+			}
+		}
 
-          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          NDK_DIR="${ANDROID_NDK_HOME:-$(ls -d "$SDK_DIR"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)}"
-          JAVA_DIR="${JAVA_HOME:-/usr/lib/jvm/java-17-openjdk-amd64}"
+		if (foundDir == null)
+		{
+			modsRoot = candidateDirs[0];
+			try FileSystem.createDirectory(modsRoot) catch (_:Dynamic) {}
+			statusText.text = 'Created "$modsRoot/". Drop mods inside and reopen.';
+			return;
+		}
 
-          mkdir -p "$HOME/.lime"
-          cat > "$HOME/.lime/config.xml" <<EOF
-          <section>
-            <set name="android.sdk" value="$SDK_DIR" />
-            <set name="android.ndk" value="$NDK_DIR" />
-            <set name="java.home" value="$JAVA_DIR" />
-          </section>
-          EOF
-          cat "$HOME/.lime/config.xml"
+		modsRoot = foundDir;
+		for (entry in FileSystem.readDirectory(modsRoot))
+		{
+			var fullPath = Path.join([modsRoot, entry]);
+			if (!FileSystem.isDirectory(fullPath)) continue;
 
-      - name: Build Android APK
-        run: |
-          LOG_PATH="$RUNNER_TEMP/android-build.log"
-          (cd "$PROJECT_DIR" && haxelib run lime build android -verbose) 2>&1 | tee "$LOG_PATH"
-          CODE=${PIPESTATUS[0]}
-          if [ "$CODE" -ne 0 ]; then
-            echo "=== LAST 60 LINES ==="
-            tail -n 60 "$LOG_PATH" || true
-          fi
-          exit "$CODE"
+			var name = entry;
+			var desc = "No pack.json found.";
+			var packPath = Path.join([fullPath, "pack.json"]);
+			if (FileSystem.exists(packPath))
+			{
+				try
+				{
+					var data:Dynamic = Json.parse(File.getContent(packPath));
+					if (data.name != null) name = Std.string(data.name);
+					if (data.description != null) desc = Std.string(data.description);
+				}
+				catch (_:Dynamic)
+				{
+					desc = "Invalid pack.json";
+				}
+			}
+			mods.push({ folder: entry, name: name, description: desc, path: fullPath });
+		}
+		statusText.text = 'Found ${mods.length} mod(s) in "$modsRoot/"';
+		#end
+	}
 
-      - name: Upload Android APK
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: BoxcityEngineV3-Android
-          path: |
-            .extracted/**/export/**/android/bin/**/*.apk
-            export/**/android/bin/**/*.apk
-          if-no-files-found: warn
+	function buildList():Void
+	{
+		if (mods.length == 0)
+		{
+			var empty = new FlxText(70, 155, 500, "No mods found in mods/", 24);
+			empty.color = 0xFF90A4AE;
+			add(empty);
+			listTexts.push(empty);
+			return;
+		}
+		for (i in 0...mods.length)
+		{
+			var txt = new FlxText(70, 150 + (i * 44), 500, mods[i].name, 26);
+			txt.color = FlxColor.WHITE;
+			add(txt);
+			listTexts.push(txt);
+		}
+	}
 
-      - name: Upload Android Log
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: BoxcityEngineV3-Android-Log
-          path: ${{ runner.temp }}/android-build.log
-          if-no-files-found: warn
+	function updateSelection():Void
+	{
+		if (mods.length == 0)
+		{
+			descText.text = "Press [E] to open the built-in Engine.\nOr add folders to mods/ with pack.json.";
+			return;
+		}
+		for (i in 0...listTexts.length)
+		{
+			listTexts[i].color = (i == curSelected) ? 0xFFFFB74D : FlxColor.WHITE;
+			listTexts[i].text = (i == curSelected ? "> " : "  ") + mods[i].name;
+		}
+		var m = mods[curSelected];
+		descText.text = m.name + "\n\nFolder: " + m.folder + "\n\n" + m.description + "\n\n[ENTER] Play Mod\n[E] Open Engine";
+	}
+
+	override public function update(elapsed:Float):Void
+	{
+		super.update(elapsed);
+
+		if (mods.length > 0)
+		{
+			if (FlxG.keys.justPressed.UP || FlxG.keys.justPressed.W)
+			{
+				curSelected = (curSelected - 1 + mods.length) % mods.length;
+				updateSelection();
+			}
+			else if (FlxG.keys.justPressed.DOWN || FlxG.keys.justPressed.S)
+			{
+				curSelected = (curSelected + 1) % mods.length;
+				updateSelection();
+			}
+			else if (FlxG.keys.justPressed.ENTER)
+			{
+				var chosen = mods[curSelected];
+				FlxG.switchState(new EngineState(chosen.folder, chosen.path));
+			}
+		}
+
+		if (FlxG.keys.justPressed.E)
+		{
+			FlxG.switchState(new EngineState(null, null));
+		}
+	}
+}
