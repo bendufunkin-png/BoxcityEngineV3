@@ -3,16 +3,27 @@ name: Build WeekBox
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches: [ main, master ]
 
 jobs:
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Locate Project.xml
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "Project.xml")) {
+            Write-Error "Project.xml missing at repo root"
+            Get-ChildItem -Recurse -Filter "Project.xml" | Select-Object -ExpandProperty FullName
+            exit 1
+          }
+
       - uses: krdlab/setup-haxe@v1
         with:
           haxe-version: '4.3.4'
+
       - name: Install Haxelibs
         shell: pwsh
         run: |
@@ -23,12 +34,15 @@ jobs:
             haxelib install $lib --always
           }
           haxelib run lime setup -y
-      - name: Build Windows
+
+      - name: Build Windows EXE
         shell: pwsh
         run: haxelib run lime build windows -release
+
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: WeekBox-Windows
+          name: BoxCity-WeekBox-Windows
           path: export/release/windows/bin/**
           if-no-files-found: warn
 
@@ -36,16 +50,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Locate Project.xml
+        run: |
+          if [ ! -f "Project.xml" ]; then
+            echo "::error::Project.xml missing at repo root"
+            find . -iname "project.xml"
+            exit 1
+          fi
+
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
+
       - uses: android-actions/setup-android@v3
         with:
           api-level: 33
+
       - uses: krdlab/setup-haxe@v1
         with:
           haxe-version: '4.3.4'
+
       - name: Install Haxelibs & Configure Lime
         run: |
           DIR="$RUNNER_TEMP/haxelib"
@@ -55,12 +81,21 @@ jobs:
             haxelib install "$lib" --always
           done
           haxelib run lime setup -y
-          haxelib run lime config ANDROID_SDK "${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          haxelib run lime config JAVA_HOME "$JAVA_HOME"
-      - name: Build Android
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          mkdir -p "$HOME/.lime"
+          cat > "$HOME/.lime/config.xml" <<EOF
+          <section>
+            <set name="android.sdk" value="$SDK_DIR" />
+            <set name="java.home" value="$JAVA_HOME" />
+          </section>
+          EOF
+
+      - name: Build Android APK
         run: haxelib run lime build android -release
+
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: WeekBox-Android
+          name: BoxCity-WeekBox-Android
           path: export/release/android/bin/**/*.apk
           if-no-files-found: warn
