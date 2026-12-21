@@ -18,10 +18,7 @@ jobs:
             Expand-Archive -Path "BoxcityEngineV3_Full_PreAlpha.zip" -DestinationPath ".extracted" -Force
           }
           $xml = Get-ChildItem -Recurse -Filter "Project.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $xml) {
-            Write-Error "Project.xml not found"
-            exit 1
-          }
+          if (-not $xml) { Write-Error "Project.xml not found"; exit 1 }
           "PROJECT_DIR=$($xml.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Install Haxe 4.3.4
@@ -41,13 +38,14 @@ jobs:
         run: |
           $env:PATH = "$env:HAXE_BIN;$env:PATH"
           Set-Location $env:PROJECT_DIR
-          if (-not (Test-Path ".haxelib")) {
-            haxelib newrepo
-          }
-          foreach ($lib in @('lime', 'openfl', 'flixel', 'flixel-addons', 'flixel-ui', 'hscript')) {
-            Write-Host "--- Installing $lib ---"
-            haxelib install $lib --always
-          }
+          haxelib help
+          if (-not (Test-Path ".haxelib")) { haxelib newrepo }
+          haxelib install lime --always
+          haxelib install openfl --always
+          haxelib install flixel --always
+          haxelib install flixel-addons --always
+          haxelib install flixel-ui --always
+          haxelib install hscript --always
           haxelib list
           haxelib run lime setup -y
 
@@ -81,10 +79,7 @@ jobs:
             unzip -q -o BoxcityEngineV3_Full_PreAlpha.zip -d .extracted
           fi
           XML_PATH=$(find . -iname "project.xml" 2>/dev/null | head -n 1)
-          if [ -z "$XML_PATH" ]; then
-            echo "::error::Project.xml not found"
-            exit 1
-          fi
+          if [ -z "$XML_PATH" ]; then echo "::error::Project.xml not found"; exit 1; fi
           echo "PROJECT_DIR=$(dirname "$XML_PATH")" >> "$GITHUB_ENV"
 
       - name: Setup Java 17
@@ -110,13 +105,14 @@ jobs:
         run: |
           export PATH="/tmp/haxe:$PATH"
           cd "$PROJECT_DIR"
-          if [ ! -d ".haxelib" ]; then
-            haxelib newrepo
-          fi
-          for lib in lime openfl flixel flixel-addons flixel-ui hscript; do
-            echo "--- Installing $lib ---"
-            haxelib install "$lib" --always
-          done
+          haxelib help
+          if [ ! -d ".haxelib" ]; then haxelib newrepo; fi
+          haxelib install lime --always
+          haxelib install openfl --always
+          haxelib install flixel --always
+          haxelib install flixel-addons --always
+          haxelib install flixel-ui --always
+          haxelib install hscript --always
           haxelib list
           haxelib run lime setup -y
 
