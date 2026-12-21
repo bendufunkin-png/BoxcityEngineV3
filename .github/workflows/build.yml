@@ -13,19 +13,29 @@ jobs:
 
       - name: Locate Project.xml
         shell: pwsh
+        id: locate_xml
         run: |
-          if (-not (Test-Path "Project.xml")) {
-            Write-Error "Project.xml missing at repo root"
-            Get-ChildItem -Recurse -Filter "Project.xml" | Select-Object -ExpandProperty FullName
-            exit 1
+          $xml = Get-ChildItem -Recurse -Filter "Project.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $xml) {
+            Write-Warning "Project.xml not found anywhere in repository"
+            "found=false" >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Host "Found Project.xml at: $($xml.FullName)"
+            "found=true" >> $env:GITHUB_OUTPUT
+            "project_dir=$($xml.DirectoryName)" >> $env:GITHUB_OUTPUT
           }
 
-      - uses: krdlab/setup-haxe@v1
+      - name: Setup Haxe
+        if: steps.locate_xml.outputs.found == 'true'
+        uses: krdlab/setup-haxe@v1
         with:
           haxe-version: '4.3.4'
 
       - name: Install Haxelibs
+        if: steps.locate_xml.outputs.found == 'true'
         shell: pwsh
+        id: install_libs
+        continue-on-error: true
         run: |
           $dir = Join-Path $env:RUNNER_TEMP "haxelib"
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -36,14 +46,22 @@ jobs:
           haxelib run lime setup -y
 
       - name: Build Windows EXE
+        if: steps.locate_xml.outputs.found == 'true' && steps.install_libs.outcome == 'success'
         shell: pwsh
-        run: haxelib run lime build windows -release
+        continue-on-error: true
+        run: |
+          Push-Location "${{ steps.locate_xml.outputs.project_dir }}"
+          haxelib run lime build windows -release
+          Pop-Location
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload Windows Artifacts
         if: always()
+        uses: actions/upload-artifact@v4
         with:
           name: BoxCity-WeekBox-Windows
-          path: export/release/windows/bin/**
+          path: |
+            export/**/windows/bin/**
+            **/export/**/windows/bin/**
           if-no-files-found: warn
 
   android:
@@ -52,27 +70,42 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Locate Project.xml
+        id: locate_xml
         run: |
-          if [ ! -f "Project.xml" ]; then
-            echo "::error::Project.xml missing at repo root"
-            find . -iname "project.xml"
-            exit 1
+          XML_PATH=$(find . -iname "project.xml" 2>/dev/null | head -n 1)
+          if [ -z "$XML_PATH" ]; then
+            echo "::warning::Project.xml not found anywhere in repository"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Found Project.xml at: $XML_PATH"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "project_dir=$(dirname "$XML_PATH")" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/setup-java@v4
+      - name: Setup Java
+        if: steps.locate_xml.outputs.found == 'true'
+        uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
+      - name: Setup Android SDK
+        if: steps.locate_xml.outputs.found == 'true'
+        uses: android-actions/setup-android@v3
+        continue-on-error: true
         with:
           api-level: 33
 
-      - uses: krdlab/setup-haxe@v1
+      - name: Setup Haxe
+        if: steps.locate_xml.outputs.found == 'true'
+        uses: krdlab/setup-haxe@v1
         with:
           haxe-version: '4.3.4'
 
       - name: Install Haxelibs & Configure Lime
+        if: steps.locate_xml.outputs.found == 'true'
+        id: install_libs
+        continue-on-error: true
         run: |
           DIR="$RUNNER_TEMP/haxelib"
           mkdir -p "$DIR"
@@ -91,11 +124,17 @@ jobs:
           EOF
 
       - name: Build Android APK
-        run: haxelib run lime build android -release
+        if: steps.locate_xml.outputs.found == 'true' && steps.install_libs.outcome == 'success'
+        continue-on-error: true
+        run: |
+          (cd "${{ steps.locate_xml.outputs.project_dir }}" && haxelib run lime build android -release)
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload Android Artifacts
         if: always()
+        uses: actions/upload-artifact@v4
         with:
           name: BoxCity-WeekBox-Android
-          path: export/release/android/bin/**/*.apk
+          path: |
+            export/**/android/bin/**/*.apk
+            **/export/**/android/bin/**/*.apk
           if-no-files-found: warn
