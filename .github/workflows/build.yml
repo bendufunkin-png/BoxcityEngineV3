@@ -37,20 +37,36 @@ jobs:
       - name: Install Haxelibs
         shell: pwsh
         run: |
-          $repo = "$env:RUNNER_TEMP\haxelib"
+          $haxeBin = Get-Command haxe -ErrorAction SilentlyContinue
+          if (-not $haxeBin) {
+            $found = Get-ChildItem "$env:RUNNER_TEMP\haxe" -Recurse -Filter "haxe.exe" | Select-Object -First 1
+            if ($found) {
+              $env:PATH = "$($found.DirectoryName);$env:PATH"
+            }
+          }
+          haxe -version
+          haxelib -version
+
+          $repo = Join-Path $env:PROJECT_DIR ".haxelib"
           New-Item -ItemType Directory -Force -Path $repo | Out-Null
-          haxelib setup $repo
-          haxelib install lime --always
-          haxelib install openfl --always
-          haxelib install flixel --always
-          haxelib install flixel-addons --always
-          haxelib install flixel-ui --always
-          haxelib install hscript --always
+          Push-Location $env:PROJECT_DIR
+          haxelib newrepo
+          foreach ($lib in @('lime', 'openfl', 'flixel', 'flixel-addons', 'flixel-ui', 'hscript')) {
+            haxelib install $lib --always
+          }
           haxelib run lime setup -y
+          Pop-Location
 
       - name: Build Windows EXE
         shell: pwsh
         run: |
+          $haxeBin = Get-Command haxe -ErrorAction SilentlyContinue
+          if (-not $haxeBin) {
+            $found = Get-ChildItem "$env:RUNNER_TEMP\haxe" -Recurse -Filter "haxe.exe" | Select-Object -First 1
+            if ($found) {
+              $env:PATH = "$($found.DirectoryName);$env:PATH"
+            }
+          }
           Set-Location $env:PROJECT_DIR
           haxelib run lime build windows -release
 
@@ -104,15 +120,16 @@ jobs:
 
       - name: Install Haxelibs & Configure Lime
         run: |
-          REPO="$RUNNER_TEMP/haxelib"
-          mkdir -p "$REPO"
-          haxelib setup "$REPO"
-          haxelib install lime --always
-          haxelib install openfl --always
-          haxelib install flixel --always
-          haxelib install flixel-addons --always
-          haxelib install flixel-ui --always
-          haxelib install hscript --always
+          export PATH="/tmp/haxe:$PATH"
+          haxe -version
+          haxelib -version
+
+          cd "$PROJECT_DIR"
+          mkdir -p .haxelib
+          haxelib newrepo
+          for lib in lime openfl flixel flixel-addons flixel-ui hscript; do
+            haxelib install "$lib" --always
+          done
           haxelib run lime setup -y
 
           SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
@@ -128,6 +145,7 @@ jobs:
 
       - name: Build Android APK
         run: |
+          export PATH="/tmp/haxe:$PATH"
           cd "$PROJECT_DIR"
           haxelib run lime build android -release
 
