@@ -17,13 +17,13 @@ jobs:
         run: |
           if (Test-Path "BoxcityEngineV3_Full_PreAlpha.zip") {
             Expand-Archive -Path "BoxcityEngineV3_Full_PreAlpha.zip" -DestinationPath ".extracted" -Force
-          } else {
-            Write-Error "BoxcityEngineV3_Full_PreAlpha.zip not found at repo root"
-            exit 1
           }
           $xml = Get-ChildItem -Path ".extracted" -Recurse -Filter "Project.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $xml) {
-            Write-Error "Project.xml not found inside zip"
+            $xml = Get-ChildItem -Recurse -Filter "Project.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
+          }
+          if (-not $xml) {
+            Write-Error "Project.xml not found"
             exit 1
           }
           Write-Output "PROJECT_DIR=$($xml.DirectoryName)" >> $env:GITHUB_ENV
@@ -49,14 +49,12 @@ jobs:
         run: |
           $logPath = Join-Path $env:RUNNER_TEMP "win-build.log"
           Push-Location $env:PROJECT_DIR
-          Select-String -Path "source/backend/ThemeConfig.hx" -Pattern "ThemePalette|return" -ErrorAction SilentlyContinue | Select-Object -First 10
-          Select-String -Path "source/states/DevPanelState.hx" -Pattern "FlxKey|ZERO|KeyArray" -ErrorAction SilentlyContinue | Select-Object -First 10
           haxelib run lime build windows -release -verbose 2>&1 | Tee-Object -FilePath $logPath
           $code = $LASTEXITCODE
           Pop-Location
           if ($code -ne 0) {
-            Write-Host "=== LAST 80 LINES OF WINDOWS BUILD ==="
-            Get-Content $logPath -Tail 80
+            Write-Host "=== LAST 60 LINES ==="
+            Get-Content $logPath -Tail 60
           }
           exit $code
 
@@ -65,10 +63,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: BoxcityEngineV3-Windows
-          path: .extracted/**/export/**/windows/bin/**
+          path: |
+            .extracted/**/export/**/windows/bin/**
+            export/**/windows/bin/**
           if-no-files-found: warn
 
-      - name: Upload Windows Build Log
+      - name: Upload Windows Log
         if: failure()
         uses: actions/upload-artifact@v4
         with:
@@ -84,16 +84,17 @@ jobs:
 
       - name: Extract BoxcityEngineV3 zip
         run: |
-          if [ ! -f "BoxcityEngineV3_Full_PreAlpha.zip" ]; then
-            echo "::error::BoxcityEngineV3_Full_PreAlpha.zip not found at repo root"
-            exit 1
+          if [ -f "BoxcityEngineV3_Full_PreAlpha.zip" ]; then
+            rm -rf .extracted
+            mkdir -p .extracted
+            unzip -q -o BoxcityEngineV3_Full_PreAlpha.zip -d .extracted
           fi
-          rm -rf .extracted
-          mkdir -p .extracted
-          unzip -q -o BoxcityEngineV3_Full_PreAlpha.zip -d .extracted
-          XML_PATH=$(find .extracted -iname "project.xml" | head -n 1)
+          XML_PATH=$(find .extracted -iname "project.xml" 2>/dev/null | head -n 1)
           if [ -z "$XML_PATH" ]; then
-            echo "::error::Project.xml not found inside zip"
+            XML_PATH=$(find . -maxdepth 4 -iname "project.xml" 2>/dev/null | head -n 1)
+          fi
+          if [ -z "$XML_PATH" ]; then
+            echo "::error::Project.xml not found"
             exit 1
           fi
           echo "PROJECT_DIR=$(dirname "$XML_PATH")" >> "$GITHUB_ENV"
@@ -109,14 +110,13 @@ jobs:
         continue-on-error: true
         with:
           api-level: 33
-          cmdline-tools-version: '11.0'
 
       - name: Setup Haxe
         uses: krdlab/setup-haxe@v1
         with:
           haxe-version: '4.3.4'
 
-      - name: Install Haxelibs & Configure Android
+      - name: Install Haxelibs & Configure Lime Android
         run: |
           HAXELIB_DIR="$RUNNER_TEMP/haxelib"
           mkdir -p "$HAXELIB_DIR"
@@ -127,14 +127,18 @@ jobs:
           haxelib run lime setup -y
 
           SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          if [ -d "$SDK_DIR" ]; then
-            haxelib run lime config ANDROID_SDK "$SDK_DIR"
-          fi
           NDK_DIR="${ANDROID_NDK_HOME:-$(ls -d "$SDK_DIR"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)}"
-          if [ -n "$NDK_DIR" ] && [ -d "$NDK_DIR" ]; then
-            haxelib run lime config ANDROID_NDK "$NDK_DIR"
-          fi
-          haxelib run lime config
+          JAVA_DIR="${JAVA_HOME:-/usr/lib/jvm/java-17-openjdk-amd64}"
+
+          mkdir -p "$HOME/.lime"
+          cat > "$HOME/.lime/config.xml" <<EOF
+          <section>
+            <set name="android.sdk" value="$SDK_DIR" />
+            <set name="android.ndk" value="$NDK_DIR" />
+            <set name="java.home" value="$JAVA_DIR" />
+          </section>
+          EOF
+          cat "$HOME/.lime/config.xml"
 
       - name: Build Android APK
         run: |
@@ -142,8 +146,8 @@ jobs:
           (cd "$PROJECT_DIR" && haxelib run lime build android -verbose) 2>&1 | tee "$LOG_PATH"
           CODE=${PIPESTATUS[0]}
           if [ "$CODE" -ne 0 ]; then
-            echo "=== LAST 80 LINES OF ANDROID BUILD ==="
-            tail -n 80 "$LOG_PATH" || true
+            echo "=== LAST 60 LINES ==="
+            tail -n 60 "$LOG_PATH" || true
           fi
           exit "$CODE"
 
@@ -152,10 +156,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: BoxcityEngineV3-Android
-          path: .extracted/**/export/**/android/bin/**/*.apk
+          path: |
+            .extracted/**/export/**/android/bin/**/*.apk
+            export/**/android/bin/**/*.apk
           if-no-files-found: warn
 
-      - name: Upload Android Build Log
+      - name: Upload Android Log
         if: failure()
         uses: actions/upload-artifact@v4
         with:
