@@ -82,12 +82,15 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Setup Haxe
         uses: krdlab/setup-haxe@v1
         with:
           haxe-version: '4.3.4'
 
-      - name: Install Haxelibs
+      - name: Install Haxelibs & Lime Android
         run: |
           HAXELIB_DIR="$RUNNER_TEMP/haxelib"
           mkdir -p "$HAXELIB_DIR"
@@ -99,6 +102,14 @@ jobs:
           haxelib install flixel-ui --always
           haxelib install hscript --always
           haxelib run lime setup -y
+          yes | haxelib run lime setup android || true
+          SDK_PATH="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ -n "$SDK_PATH" ]; then
+            haxelib run lime config ANDROID_SDK "$SDK_PATH"
+          fi
+          if [ -n "${ANDROID_NDK_HOME:-}" ]; then
+            haxelib run lime config ANDROID_NDK "$ANDROID_NDK_HOME"
+          fi
 
       - name: Build Android APK
         run: |
