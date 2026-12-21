@@ -21,9 +21,15 @@ jobs:
         working-directory: BoxcityEngineV3
         shell: pwsh
         run: |
-          if (Test-Path "Project.xml") {
-            Select-String -Path "Project.xml" -Pattern "<haxelib" | ForEach-Object { $_.Line.Trim() }
+          $proj = Get-ChildItem -Filter "project.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $proj) {
+            Write-Warning "No Project.xml found in BoxcityEngineV3"
+            Get-ChildItem | Select-Object Name
+            exit 0
           }
+          Write-Host "Found $($proj.Name)"
+          Select-String -Path $proj.FullName -Pattern "<haxelib" -ErrorAction SilentlyContinue |
+            ForEach-Object { $_.Line.Trim() }
 
       - name: Install Haxelibs and Lime
         working-directory: BoxcityEngineV3
@@ -71,6 +77,10 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          api-level: 33
+          build-tools: '33.0.2'
+          ndk: '25.2.9519653'
 
       - name: Setup Haxe
         uses: krdlab/setup-haxe@v1
@@ -80,9 +90,14 @@ jobs:
       - name: Check Project.xml dependencies
         working-directory: BoxcityEngineV3
         run: |
-          if [ -f "Project.xml" ]; then
-            grep -n "<haxelib" Project.xml || true
+          PROJ=$(find . -maxdepth 1 -iname "project.xml" | head -n 1)
+          if [ -z "$PROJ" ]; then
+            echo "::warning::No Project.xml found in BoxcityEngineV3"
+            ls -la
+            exit 0
           fi
+          echo "Found $PROJ"
+          grep -i "<haxelib" "$PROJ" || true
 
       - name: Install Haxelibs and configure Lime Android
         working-directory: BoxcityEngineV3
@@ -96,11 +111,14 @@ jobs:
           done
 
           haxelib run lime setup -y
-          if [ -n "${ANDROID_SDK_ROOT:-$ANDROID_HOME}" ]; then
-            haxelib run lime config ANDROID_SDK "${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          SDK_PATH="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ -n "$SDK_PATH" ]; then
+            haxelib run lime config ANDROID_SDK "$SDK_PATH"
           fi
           if [ -n "${ANDROID_NDK_HOME:-}" ]; then
             haxelib run lime config ANDROID_NDK "$ANDROID_NDK_HOME"
+          elif [ -n "$SDK_PATH" ] && [ -d "$SDK_PATH/ndk/25.2.9519653" ]; then
+            haxelib run lime config ANDROID_NDK "$SDK_PATH/ndk/25.2.9519653"
           fi
 
       - name: Build Android APK
