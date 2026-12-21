@@ -11,6 +11,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Extract BoxcityEngineV3 zip
+        shell: pwsh
+        run: |
+          if (Test-Path "BoxcityEngineV3_Full_PreAlpha.zip") {
+            Expand-Archive -Path "BoxcityEngineV3_Full_PreAlpha.zip" -DestinationPath ".extracted" -Force
+          }
+          $xml = Get-ChildItem -Path ".extracted" -Recurse -Filter "Project.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $xml) {
+            Write-Error "Project.xml not found inside zip"
+            exit 1
+          }
+          Write-Output "PROJECT_DIR=$($xml.DirectoryName)" >> $env:GITHUB_ENV
+
       - name: Setup Haxe
         uses: krdlab/setup-haxe@v1
         with:
@@ -33,15 +46,7 @@ jobs:
       - name: Build Windows EXE
         shell: pwsh
         run: |
-          $xml = Get-ChildItem -Recurse -Filter "Project.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $xml) {
-            Write-Host "Repo contents (top 2 levels):"
-            Get-ChildItem -Depth 2 | Select-Object FullName
-            Write-Error "Project.xml not found anywhere in checked-out repo"
-            exit 1
-          }
-          Write-Host "Using project file: $($xml.FullName)"
-          Push-Location $xml.DirectoryName
+          Push-Location $env:PROJECT_DIR
           haxelib run lime build windows -release -verbose
           $code = $LASTEXITCODE
           Pop-Location
@@ -52,14 +57,24 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: BoxcityEngineV3-Windows
-          path: |
-            **/export/**/windows/bin/**
+          path: .extracted/**/export/**/windows/bin/**
           if-no-files-found: warn
 
   build-android:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Extract BoxcityEngineV3 zip
+        run: |
+          mkdir -p .extracted
+          unzip -q -o BoxcityEngineV3_Full_PreAlpha.zip -d .extracted
+          XML_PATH=$(find .extracted -iname "project.xml" | head -n 1)
+          if [ -z "$XML_PATH" ]; then
+            echo "::error::Project.xml not found inside zip"
+            exit 1
+          fi
+          echo "PROJECT_DIR=$(dirname "$XML_PATH")" >> "$GITHUB_ENV"
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -87,22 +102,12 @@ jobs:
 
       - name: Build Android APK
         run: |
-          XML_PATH=$(find . -maxdepth 4 -iname "project.xml" | head -n 1)
-          if [ -z "$XML_PATH" ]; then
-            echo "Repo contents (top 2 levels):"
-            find . -maxdepth 2 -print
-            echo "::error::Project.xml not found anywhere in checked-out repo"
-            exit 1
-          fi
-          PROJ_DIR=$(dirname "$XML_PATH")
-          echo "Using project file: $XML_PATH"
-          (cd "$PROJ_DIR" && haxelib run lime build android -verbose)
+          (cd "$PROJECT_DIR" && haxelib run lime build android -verbose)
 
       - name: Upload Android APK
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: BoxcityEngineV3-Android
-          path: |
-            **/export/**/android/bin/**/*.apk
+          path: .extracted/**/export/**/android/bin/**/*.apk
           if-no-files-found: warn
