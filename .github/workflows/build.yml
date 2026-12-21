@@ -18,14 +18,32 @@ jobs:
 
       - name: Install Haxelibs
         working-directory: BoxcityEngineV3
+        shell: pwsh
         run: |
-          haxelib install lime --always
-          haxelib install openfl --always
-          haxelib install flixel --always
-          haxelib install flixel-addons --always
-          haxelib install flixel-ui --always
-          haxelib install hscript --always
+          haxelib setup ~/haxelib
+          $libs = @(
+            'lime',
+            'openfl',
+            'flixel',
+            'flixel-addons',
+            'flixel-ui',
+            'hscript'
+          )
+          $failed = @()
+          foreach ($lib in $libs) {
+            Write-Host "Installing $lib..."
+            haxelib install $lib --always --skip-dependencies
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning "Failed to install $lib"
+              $failed += $lib
+            }
+          }
+          haxelib list
           haxelib run lime setup -y
+          if ($failed.Count -gt 0) {
+            Write-Error "Missing/failed haxelibs: $($failed -join ', ')"
+            exit 1
+          }
 
       - name: Build Windows EXE
         working-directory: BoxcityEngineV3
@@ -57,13 +75,22 @@ jobs:
       - name: Install Haxelibs
         working-directory: BoxcityEngineV3
         run: |
-          haxelib install lime --always
-          haxelib install openfl --always
-          haxelib install flixel --always
-          haxelib install flixel-addons --always
-          haxelib install flixel-ui --always
-          haxelib install hscript --always
+          mkdir -p "$HOME/haxelib"
+          haxelib setup "$HOME/haxelib"
+          failed=""
+          for lib in lime openfl flixel flixel-addons flixel-ui hscript; do
+            echo "Installing $lib..."
+            if ! haxelib install "$lib" --always --skip-dependencies; then
+              echo "::warning::Failed to install $lib"
+              failed="$failed $lib"
+            fi
+          done
+          haxelib list
           haxelib run lime setup -y
+          if [ -n "$failed" ]; then
+            echo "::error::Missing/failed haxelibs:$failed"
+            exit 1
+          fi
 
       - name: Build Android APK
         working-directory: BoxcityEngineV3
