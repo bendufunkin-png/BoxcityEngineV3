@@ -18,9 +18,7 @@ jobs:
             Expand-Archive -Path "BoxcityEngineV3_Full_PreAlpha.zip" -DestinationPath ".extracted" -Force
           }
           $xml = Get-ChildItem -Recurse -Filter "Project.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $xml) {
-            $xml = Get-ChildItem -Recurse -Filter "project.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
-          }
+          if (-not $xml) { $xml = Get-ChildItem -Recurse -Filter "project.xml" -ErrorAction SilentlyContinue | Select-Object -First 1 }
           if (-not $xml) { Write-Error "Project.xml not found"; exit 1 }
           "PROJECT_DIR=$($xml.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
@@ -36,66 +34,44 @@ jobs:
           New-Item -ItemType Directory -Force -Path $repo | Out-Null
           haxelib setup $repo
 
-          function Install-Lib($name, $gitUrl) {
-            Write-Host "=== Installing $name ==="
-            haxelib install $name --always --quiet
+          foreach ($lib in @('lime', 'openfl', 'flixel', 'flixel-addons', 'flixel-ui', 'hscript')) {
+            Write-Host "=== $lib ==="
+            haxelib install $lib --always
             if ($LASTEXITCODE -ne 0) {
-              Write-Host "Registry failed for $name, cloning from GitHub..."
-              haxelib git $name $gitUrl --always --quiet
-              if ($LASTEXITCODE -ne 0) {
-                Write-Error "FAILED BOTH REGISTRY AND GIT FOR: $name"
-                exit 1
+              Write-Host "Fallback git for $lib..."
+              switch ($lib) {
+                'lime'          { haxelib git lime https://github.com/openfl/lime.git }
+                'openfl'        { haxelib git openfl https://github.com/openfl/openfl.git }
+                'flixel'        { haxelib git flixel https://github.com/HaxeFlixel/flixel.git }
+                'flixel-addons' { haxelib git flixel-addons https://github.com/HaxeFlixel/flixel-addons.git }
+                'flixel-ui'     { haxelib git flixel-ui https://github.com/HaxeFlixel/flixel-ui.git }
+                'hscript'       { haxelib git hscript https://github.com/HaxeFoundation/hscript.git }
               }
+              if ($LASTEXITCODE -ne 0) { exit 1 }
             }
           }
-
-          Install-Lib "lime" "https://github.com/openfl/lime.git"
-          Install-Lib "openfl" "https://github.com/openfl/openfl.git"
-          Install-Lib "flixel" "https://github.com/HaxeFlixel/flixel.git"
-          Install-Lib "flixel-addons" "https://github.com/HaxeFlixel/flixel-addons.git"
-          Install-Lib "flixel-ui" "https://github.com/HaxeFlixel/flixel-ui.git"
-          Install-Lib "hscript" "https://github.com/HaxeFoundation/hscript.git"
-
           haxelib list
           "y" | haxelib run lime setup
 
       - name: Build Windows EXE
         shell: pwsh
         run: |
-          $log = Join-Path $env:RUNNER_TEMP "win-build.log"
           Set-Location $env:PROJECT_DIR
-          haxelib run lime build windows -release -v 2>&1 | Tee-Object -FilePath $log
+          $log = Join-Path $env:RUNNER_TEMP "win-build.log"
+          haxelib run lime build windows -release 2>&1 | Tee-Object -FilePath $log
           $code = $LASTEXITCODE
           if ($code -ne 0) {
-            Write-Host "=== WINDOWS ERRORS ==="
-            Select-String -Path $log -Pattern "Error:|error:|exception|failed|cannot find" | Select-Object -Last 50
+            Write-Host "=== FULL TAIL (WINDOWS) ==="
+            Get-Content $log -Tail 120
             exit $code
           }
-
-      - name: Locate Windows EXE outputs
-        if: always()
-        shell: pwsh
-        run: |
-          Get-ChildItem -Path . -Recurse -Include *.exe -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -notmatch "\\(runner|temp|haxe|node_modules)\\" } |
-            Select-Object -ExpandProperty FullName
 
       - name: Upload Windows Artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: BoxCity-WeekBox-Windows
-          path: |
-            **/*.exe
-            **/windows/bin/**
-          if-no-files-found: warn
-
-      - name: Upload Windows Log
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: BoxCity-WeekBox-Windows-Log
-          path: ${{ runner.temp }}/win-build.log
+          path: export/**/*.exe
           if-no-files-found: warn
 
   android:
@@ -137,23 +113,20 @@ jobs:
           mkdir -p "$REPO"
           haxelib setup "$REPO"
 
-          install_lib() {
-            NAME="$1"
-            URL="$2"
-            echo "=== Installing $NAME ==="
-            if ! haxelib install "$NAME" --always --quiet; then
-              echo "Registry failed for $NAME, cloning from GitHub..."
-              haxelib git "$NAME" "$URL" --always --quiet
+          for lib in lime openfl flixel flixel-addons flixel-ui hscript; do
+            echo "=== $lib ==="
+            if ! haxelib install "$lib" --always; then
+              echo "Fallback git for $lib..."
+              case "$lib" in
+                lime)          haxelib git lime https://github.com/openfl/lime.git ;;
+                openfl)        haxelib git openfl https://github.com/openfl/openfl.git ;;
+                flixel)        haxelib git flixel https://github.com/HaxeFlixel/flixel.git ;;
+                flixel-addons) haxelib git flixel-addons https://github.com/HaxeFlixel/flixel-addons.git ;;
+                flixel-ui)     haxelib git flixel-ui https://github.com/HaxeFlixel/flixel-ui.git ;;
+                hscript)       haxelib git hscript https://github.com/HaxeFoundation/hscript.git ;;
+              esac
             fi
-          }
-
-          install_lib "lime" "https://github.com/openfl/lime.git"
-          install_lib "openfl" "https://github.com/openfl/openfl.git"
-          install_lib "flixel" "https://github.com/HaxeFlixel/flixel.git"
-          install_lib "flixel-addons" "https://github.com/HaxeFlixel/flixel-addons.git"
-          install_lib "flixel-ui" "https://github.com/HaxeFlixel/flixel-ui.git"
-          install_lib "hscript" "https://github.com/HaxeFoundation/hscript.git"
-
+          done
           haxelib list
           yes | haxelib run lime setup || true
 
@@ -179,35 +152,20 @@ jobs:
 
       - name: Build Android APK
         run: |
-          LOG="$RUNNER_TEMP/android-build.log"
           cd "$PROJECT_DIR"
-          haxelib run lime build android -release -v 2>&1 | tee "$LOG"
+          LOG="$RUNNER_TEMP/android-build.log"
+          haxelib run lime build android -release 2>&1 | tee "$LOG"
           CODE=${PIPESTATUS[0]}
           if [ "$CODE" -ne 0 ]; then
-            echo "=== ANDROID ERRORS ==="
-            grep -iE "error:|exception|failed|sdk|ndk|cmdline-tools|haxelib" "$LOG" | tail -n 50 || true
+            echo "=== FULL TAIL (ANDROID) ==="
+            tail -n 120 "$LOG" || true
             exit "$CODE"
           fi
-
-      - name: Locate Android APK outputs
-        if: always()
-        run: |
-          find . -iname "*.apk" 2>/dev/null || true
 
       - name: Upload Android Artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: BoxCity-WeekBox-Android
-          path: |
-            **/*.apk
-            **/android/bin/**
-          if-no-files-found: warn
-
-      - name: Upload Android Log
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: BoxCity-WeekBox-Android-Log
-          path: ${{ runner.temp }}/android-build.log
+          path: export/**/*.apk
           if-no-files-found: warn
