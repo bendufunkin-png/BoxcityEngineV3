@@ -40,16 +40,12 @@ jobs:
         shell: pwsh
         run: |
           $env:PATH = "$env:HAXE_BIN;$env:PATH"
-          $repo = Join-Path $env:GITHUB_WORKSPACE ".haxelib"
+          $repo = Join-Path $env:RUNNER_TEMP "haxelib"
           New-Item -ItemType Directory -Force -Path $repo | Out-Null
-          haxelib setup $repo
+          haxelib config $repo
           foreach ($lib in @('lime', 'openfl', 'flixel', 'flixel-addons', 'flixel-ui', 'hscript')) {
             Write-Host "--- Installing $lib ---"
-            haxelib install $lib --always --flat
-            if ($LASTEXITCODE -ne 0) {
-              Write-Host "Retrying $lib without --flat..."
-              haxelib install $lib --always
-            }
+            haxelib install $lib --always
           }
           haxelib list
           haxelib run lime setup -y
@@ -112,12 +108,12 @@ jobs:
       - name: Install Haxelibs & Configure Lime
         run: |
           export PATH="/tmp/haxe:$PATH"
-          REPO="$GITHUB_WORKSPACE/.haxelib"
+          REPO="$RUNNER_TEMP/haxelib"
           mkdir -p "$REPO"
-          haxelib setup "$REPO"
+          haxelib config "$REPO"
           for lib in lime openfl flixel flixel-addons flixel-ui hscript; do
             echo "--- Installing $lib ---"
-            haxelib install "$lib" --always --flat || haxelib install "$lib" --always
+            haxelib install "$lib" --always
           done
           haxelib list
           haxelib run lime setup -y
