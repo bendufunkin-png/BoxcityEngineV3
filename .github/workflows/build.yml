@@ -9,13 +9,17 @@ jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repo
+        uses: actions/checkout@v4
 
       - name: Extract BoxcityEngineV3 zip
         shell: pwsh
         run: |
           if (Test-Path "BoxcityEngineV3_Full_PreAlpha.zip") {
             Expand-Archive -Path "BoxcityEngineV3_Full_PreAlpha.zip" -DestinationPath ".extracted" -Force
+          } else {
+            Write-Error "BoxcityEngineV3_Full_PreAlpha.zip not found at repo root"
+            exit 1
           }
           $xml = Get-ChildItem -Path ".extracted" -Recurse -Filter "Project.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $xml) {
@@ -35,21 +39,25 @@ jobs:
           $haxelibDir = Join-Path $env:RUNNER_TEMP "haxelib"
           New-Item -ItemType Directory -Force -Path $haxelibDir | Out-Null
           haxelib setup $haxelibDir
-          haxelib install lime --always
-          haxelib install openfl --always
-          haxelib install flixel --always
-          haxelib install flixel-addons --always
-          haxelib install flixel-ui --always
-          haxelib install hscript --always
+          foreach ($lib in @('lime', 'openfl', 'flixel', 'flixel-addons', 'flixel-ui', 'hscript')) {
+            haxelib install $lib --always
+          }
           haxelib run lime setup -y
 
       - name: Build Windows EXE
         shell: pwsh
         run: |
+          $logPath = Join-Path $env:RUNNER_TEMP "win-build.log"
           Push-Location $env:PROJECT_DIR
-          haxelib run lime build windows -release -verbose
+          Select-String -Path "source/backend/ThemeConfig.hx" -Pattern "ThemePalette|return" -ErrorAction SilentlyContinue | Select-Object -First 10
+          Select-String -Path "source/states/DevPanelState.hx" -Pattern "FlxKey|ZERO|KeyArray" -ErrorAction SilentlyContinue | Select-Object -First 10
+          haxelib run lime build windows -release -verbose 2>&1 | Tee-Object -FilePath $logPath
           $code = $LASTEXITCODE
           Pop-Location
+          if ($code -ne 0) {
+            Write-Host "=== LAST 80 LINES OF WINDOWS BUILD ==="
+            Get-Content $logPath -Tail 80
+          }
           exit $code
 
       - name: Upload Windows Build
@@ -60,13 +68,27 @@ jobs:
           path: .extracted/**/export/**/windows/bin/**
           if-no-files-found: warn
 
+      - name: Upload Windows Build Log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BoxcityEngineV3-Windows-Log
+          path: ${{ runner.temp }}/win-build.log
+          if-no-files-found: warn
+
   build-android:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repo
+        uses: actions/checkout@v4
 
       - name: Extract BoxcityEngineV3 zip
         run: |
+          if [ ! -f "BoxcityEngineV3_Full_PreAlpha.zip" ]; then
+            echo "::error::BoxcityEngineV3_Full_PreAlpha.zip not found at repo root"
+            exit 1
+          fi
+          rm -rf .extracted
           mkdir -p .extracted
           unzip -q -o BoxcityEngineV3_Full_PreAlpha.zip -d .extracted
           XML_PATH=$(find .extracted -iname "project.xml" | head -n 1)
@@ -84,36 +106,46 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        continue-on-error: true
+        with:
+          api-level: 33
+          cmdline-tools-version: '11.0'
 
       - name: Setup Haxe
         uses: krdlab/setup-haxe@v1
         with:
           haxe-version: '4.3.4'
 
-      - name: Install Haxelibs & Lime Android
+      - name: Install Haxelibs & Configure Android
         run: |
           HAXELIB_DIR="$RUNNER_TEMP/haxelib"
           mkdir -p "$HAXELIB_DIR"
           haxelib setup "$HAXELIB_DIR"
-          haxelib install lime --always
-          haxelib install openfl --always
-          haxelib install flixel --always
-          haxelib install flixel-addons --always
-          haxelib install flixel-ui --always
-          haxelib install hscript --always
+          for lib in lime openfl flixel flixel-addons flixel-ui hscript; do
+            haxelib install "$lib" --always
+          done
           haxelib run lime setup -y
-          yes | haxelib run lime setup android || true
-          SDK_PATH="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-          if [ -n "$SDK_PATH" ]; then
-            haxelib run lime config ANDROID_SDK "$SDK_PATH"
+
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          if [ -d "$SDK_DIR" ]; then
+            haxelib run lime config ANDROID_SDK "$SDK_DIR"
           fi
-          if [ -n "${ANDROID_NDK_HOME:-}" ]; then
-            haxelib run lime config ANDROID_NDK "$ANDROID_NDK_HOME"
+          NDK_DIR="${ANDROID_NDK_HOME:-$(ls -d "$SDK_DIR"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)}"
+          if [ -n "$NDK_DIR" ] && [ -d "$NDK_DIR" ]; then
+            haxelib run lime config ANDROID_NDK "$NDK_DIR"
           fi
+          haxelib run lime config
 
       - name: Build Android APK
         run: |
-          (cd "$PROJECT_DIR" && haxelib run lime build android -verbose)
+          LOG_PATH="$RUNNER_TEMP/android-build.log"
+          (cd "$PROJECT_DIR" && haxelib run lime build android -verbose) 2>&1 | tee "$LOG_PATH"
+          CODE=${PIPESTATUS[0]}
+          if [ "$CODE" -ne 0 ]; then
+            echo "=== LAST 80 LINES OF ANDROID BUILD ==="
+            tail -n 80 "$LOG_PATH" || true
+          fi
+          exit "$CODE"
 
       - name: Upload Android APK
         if: always()
@@ -121,4 +153,12 @@ jobs:
         with:
           name: BoxcityEngineV3-Android
           path: .extracted/**/export/**/android/bin/**/*.apk
+          if-no-files-found: warn
+
+      - name: Upload Android Build Log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BoxcityEngineV3-Android-Log
+          path: ${{ runner.temp }}/android-build.log
           if-no-files-found: warn
