@@ -10,10 +10,55 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Extract Engine ZIP
-        shell: pwsh
+      - name: Setup Haxe
+        uses: krdlab/setup-haxe@v1
+        with:
+          haxe-version: '4.3.4'
+      - name: Install Haxelibs
         run: |
-          $zip = Get-ChildItem -Filter "*.zip" | Select-Object -First 1
-          Expand-Archive -Path $zip.FullName -DestinationPath "engine" -Force
-          Get-ChildItem engine -Recurse -Filter Project.xml
+          haxelib install lime --always
+          haxelib install openfl --always
+          haxelib install flixel --always
+          haxelib install flixel-addons --always
+          haxelib install flixel-ui --always
+          haxelib install hscript --always
+          haxelib run lime setup -y
+      - name: Build Windows EXE
+        run: haxelib run lime build windows -release
+      - name: Upload Windows Build
+        uses: actions/upload-artifact@v4
+        with:
+          name: BoxcityEngineV3-Windows
+          path: export/release/windows/bin/
+          if-no-files-found: error
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - name: Setup Haxe
+        uses: krdlab/setup-haxe@v1
+        with:
+          haxe-version: '4.3.4'
+      - name: Install Haxelibs
+        run: |
+          haxelib install lime --always
+          haxelib install openfl --always
+          haxelib install flixel --always
+          haxelib install flixel-addons --always
+          haxelib install flixel-ui --always
+          haxelib install hscript --always
+          haxelib run lime setup -y
+      - name: Build Android APK
+        run: haxelib run lime build android -release
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: BoxcityEngineV3-Android
+          path: export/release/android/bin/app/build/outputs/apk/
+          if-no-files-found: error
