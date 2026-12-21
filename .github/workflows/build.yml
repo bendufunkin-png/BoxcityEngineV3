@@ -27,7 +27,7 @@ jobs:
         with:
           name: BoxcityEngineV3-Windows
           path: BoxcityEngineV3/export/release/windows/bin/**
-          if-no-files-found: ignore
+          if-no-files-found: warn
 
   build-android:
     runs-on: ubuntu-latest
@@ -60,4 +60,4 @@ jobs:
         with:
           name: BoxcityEngineV3-Android-APKs
           path: BoxcityEngineV3/export/**/android/bin/**/*.apk
-          if-no-files-found: ignore
+          if-no-files-found: warn
