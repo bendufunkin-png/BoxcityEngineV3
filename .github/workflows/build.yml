@@ -13,14 +13,15 @@ jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Setup Haxe
-        uses: krdlab/setup-haxe@v1
+        uses: krdlab/setup-haxe@v2
         with:
           haxe-version: '4.3.4'
 
-      - name: Install Haxelibs
+      - name: Install Haxelibs & Inspect Project
+        shell: pwsh
         run: |
           haxelib install lime --always
           haxelib install openfl --always
@@ -29,21 +30,24 @@ jobs:
           haxelib install flixel-ui --always
           haxelib install hscript --always
           haxelib run lime setup -y
+          Get-Content Project.xml | Select-String "<haxelib"
 
       - name: Build Windows EXE
         run: haxelib run lime build windows -release
 
       - name: Upload Windows Build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: BoxcityEngineV3-Windows
-          path: BoxcityEngineV3/export/release/windows/bin/
+          path: |
+            BoxcityEngineV3/export/release/windows/bin/**
+            !BoxcityEngineV3/export/release/windows/bin/**/*.obj
           if-no-files-found: error
 
   build-android:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -52,14 +56,14 @@ jobs:
           java-version: '17'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Setup Haxe
-        uses: krdlab/setup-haxe@v1
+        uses: krdlab/setup-haxe@v2
         with:
           haxe-version: '4.3.4'
 
-      - name: Install Haxelibs
+      - name: Install Haxelibs & Configure Lime Android
         run: |
           haxelib install lime --always
           haxelib install openfl --always
@@ -68,13 +72,17 @@ jobs:
           haxelib install flixel-ui --always
           haxelib install hscript --always
           haxelib run lime setup -y
+          haxelib run lime config ANDROID_SDK "$ANDROID_HOME"
+          if [ -n "$ANDROID_NDK_HOME" ]; then
+            haxelib run lime config ANDROID_NDK "$ANDROID_NDK_HOME"
+          fi
 
       - name: Build Android APK
         run: haxelib run lime build android -release
 
       - name: Upload Android APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: BoxcityEngineV3-Android
-          path: BoxcityEngineV3/export/release/android/bin/app/build/outputs/apk/
+          path: BoxcityEngineV3/export/release/android/bin/**/*.apk
           if-no-files-found: error
