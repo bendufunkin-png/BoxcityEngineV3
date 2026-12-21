@@ -40,9 +40,10 @@ jobs:
         shell: pwsh
         run: |
           $env:PATH = "$env:HAXE_BIN;$env:PATH"
-          $repo = Join-Path $env:RUNNER_TEMP "haxelib"
-          New-Item -ItemType Directory -Force -Path $repo | Out-Null
-          haxelib config $repo
+          Set-Location $env:PROJECT_DIR
+          if (-not (Test-Path ".haxelib")) {
+            haxelib newrepo
+          }
           foreach ($lib in @('lime', 'openfl', 'flixel', 'flixel-addons', 'flixel-ui', 'hscript')) {
             Write-Host "--- Installing $lib ---"
             haxelib install $lib --always
@@ -108,9 +109,10 @@ jobs:
       - name: Install Haxelibs & Configure Lime
         run: |
           export PATH="/tmp/haxe:$PATH"
-          REPO="$RUNNER_TEMP/haxelib"
-          mkdir -p "$REPO"
-          haxelib config "$REPO"
+          cd "$PROJECT_DIR"
+          if [ ! -d ".haxelib" ]; then
+            haxelib newrepo
+          fi
           for lib in lime openfl flixel flixel-addons flixel-ui hscript; do
             echo "--- Installing $lib ---"
             haxelib install "$lib" --always
