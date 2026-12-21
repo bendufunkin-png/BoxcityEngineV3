@@ -41,7 +41,7 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP "haxelib"
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           haxelib setup $dir
-          foreach ($lib in @('lime', 'openfl', 'flixel')) {
+          foreach ($lib in @('lime', 'openfl', 'flixel', 'flixel-addons', 'flixel-ui', 'hscript')) {
             haxelib install $lib --always
           }
           haxelib run lime setup -y
@@ -49,9 +49,16 @@ jobs:
       - name: Build Windows EXE
         shell: pwsh
         run: |
+          $log = Join-Path $env:RUNNER_TEMP "win-build.log"
           Push-Location "${{ steps.locate_xml.outputs.project_dir }}"
-          haxelib run lime build windows -release
+          haxelib run lime build windows -release 2>&1 | Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
           Pop-Location
+          if ($code -ne 0) {
+            Write-Host "=== WINDOWS ERRORS ==="
+            Select-String -Path $log -Pattern "Error:|error:|Missing |Unknown identifier|cannot find|not found" | Select-Object -Last 40
+            exit $code
+          }
 
       - name: Upload Windows Artifacts
         if: always()
@@ -61,6 +68,14 @@ jobs:
           path: |
             export/**/windows/bin/**
             **/export/**/windows/bin/**
+          if-no-files-found: warn
+
+      - name: Upload Windows Log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BoxCity-WeekBox-Windows-Log
+          path: ${{ runner.temp }}/win-build.log
           if-no-files-found: warn
 
   android:
@@ -95,6 +110,7 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        continue-on-error: true
         with:
           api-level: 33
 
@@ -108,22 +124,31 @@ jobs:
           DIR="$RUNNER_TEMP/haxelib"
           mkdir -p "$DIR"
           haxelib setup "$DIR"
-          for lib in lime openfl flixel; do
+          for lib in lime openfl flixel flixel-addons flixel-ui hscript; do
             haxelib install "$lib" --always
           done
           haxelib run lime setup -y
           SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          NDK_DIR="${ANDROID_NDK_HOME:-$(ls -d "$SDK_DIR"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)}"
           mkdir -p "$HOME/.lime"
           cat > "$HOME/.lime/config.xml" <<EOF
           <section>
             <set name="android.sdk" value="$SDK_DIR" />
+            <set name="android.ndk" value="$NDK_DIR" />
             <set name="java.home" value="$JAVA_HOME" />
           </section>
           EOF
 
       - name: Build Android APK
         run: |
-          (cd "${{ steps.locate_xml.outputs.project_dir }}" && haxelib run lime build android -release)
+          LOG="$RUNNER_TEMP/android-build.log"
+          (cd "${{ steps.locate_xml.outputs.project_dir }}" && haxelib run lime build android -release) 2>&1 | tee "$LOG"
+          CODE=${PIPESTATUS[0]}
+          if [ "$CODE" -ne 0 ]; then
+            echo "=== ANDROID ERRORS ==="
+            grep -iE "error:|missing|not found|lime setup" "$LOG" | tail -n 40 || true
+            exit "$CODE"
+          fi
 
       - name: Upload Android Artifacts
         if: always()
@@ -133,4 +158,12 @@ jobs:
           path: |
             export/**/android/bin/**/*.apk
             **/export/**/android/bin/**/*.apk
+          if-no-files-found: warn
+
+      - name: Upload Android Log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BoxCity-WeekBox-Android-Log
+          path: ${{ runner.temp }}/android-build.log
           if-no-files-found: warn
