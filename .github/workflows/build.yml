@@ -18,6 +18,9 @@ jobs:
             Expand-Archive -Path "BoxcityEngineV3_Full_PreAlpha.zip" -DestinationPath ".extracted" -Force
           }
           $xml = Get-ChildItem -Recurse -Filter "Project.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $xml) {
+            $xml = Get-ChildItem -Recurse -Filter "project.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
+          }
           if (-not $xml) { Write-Error "Project.xml not found"; exit 1 }
           "PROJECT_DIR=$($xml.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
@@ -61,12 +64,21 @@ jobs:
         run: |
           $log = Join-Path $env:RUNNER_TEMP "win-build.log"
           Set-Location $env:PROJECT_DIR
-          haxelib run lime build windows -release 2>&1 | Tee-Object -FilePath $log
+          haxelib run lime build windows -release -v 2>&1 | Tee-Object -FilePath $log
           $code = $LASTEXITCODE
           if ($code -ne 0) {
-            Get-Content $log -Tail 60
+            Write-Host "=== WINDOWS ERRORS ==="
+            Select-String -Path $log -Pattern "Error:|error:|exception|failed|cannot find" | Select-Object -Last 50
             exit $code
           }
+
+      - name: Locate Windows EXE outputs
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem -Path . -Recurse -Include *.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -notmatch "\\(runner|temp|haxe|node_modules)\\" } |
+            Select-Object -ExpandProperty FullName
 
       - name: Upload Windows Artifacts
         if: always()
@@ -74,8 +86,8 @@ jobs:
         with:
           name: BoxCity-WeekBox-Windows
           path: |
-            export/**/windows/bin/**
-            **/export/**/windows/bin/**
+            **/*.exe
+            **/windows/bin/**
           if-no-files-found: warn
 
       - name: Upload Windows Log
@@ -169,12 +181,18 @@ jobs:
         run: |
           LOG="$RUNNER_TEMP/android-build.log"
           cd "$PROJECT_DIR"
-          haxelib run lime build android -release 2>&1 | tee "$LOG"
+          haxelib run lime build android -release -v 2>&1 | tee "$LOG"
           CODE=${PIPESTATUS[0]}
           if [ "$CODE" -ne 0 ]; then
-            tail -n 60 "$LOG" || true
+            echo "=== ANDROID ERRORS ==="
+            grep -iE "error:|exception|failed|sdk|ndk|cmdline-tools|haxelib" "$LOG" | tail -n 50 || true
             exit "$CODE"
           fi
+
+      - name: Locate Android APK outputs
+        if: always()
+        run: |
+          find . -iname "*.apk" 2>/dev/null || true
 
       - name: Upload Android Artifacts
         if: always()
@@ -182,8 +200,8 @@ jobs:
         with:
           name: BoxCity-WeekBox-Android
           path: |
-            export/**/android/bin/**/*.apk
-            **/export/**/android/bin/**/*.apk
+            **/*.apk
+            **/android/bin/**
           if-no-files-found: warn
 
       - name: Upload Android Log
