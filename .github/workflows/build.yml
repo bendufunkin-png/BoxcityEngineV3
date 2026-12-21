@@ -16,10 +16,6 @@ jobs:
         with:
           haxe-version: '4.3.4'
 
-      - name: Setup Lime
-        working-directory: BoxcityEngineV3
-        run: haxelib run lime setup -y
-
       - name: Build Windows EXE
         working-directory: BoxcityEngineV3
         run: haxelib run lime build windows -release
@@ -46,10 +42,6 @@ jobs:
         uses: krdlab/setup-haxe@v1
         with:
           haxe-version: '4.3.4'
-
-      - name: Setup Lime
-        working-directory: BoxcityEngineV3
-        run: haxelib run lime setup -y
 
       - name: Build Android APK
         working-directory: BoxcityEngineV3
