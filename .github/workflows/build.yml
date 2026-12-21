@@ -17,48 +17,42 @@ jobs:
           if (Test-Path "BoxcityEngineV3_Full_PreAlpha.zip") {
             Expand-Archive -Path "BoxcityEngineV3_Full_PreAlpha.zip" -DestinationPath ".extracted" -Force
           }
-
-      - name: Locate Project.xml
-        shell: pwsh
-        id: locate_xml
-        run: |
           $xml = Get-ChildItem -Recurse -Filter "Project.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $xml) {
-            Write-Error "Project.xml not found anywhere in the repo (or inside the zip)."
+            Write-Error "Project.xml not found"
             exit 1
           }
-          Write-Host "Found Project.xml at: $($xml.FullName)"
-          "project_dir=$($xml.DirectoryName)" >> $env:GITHUB_OUTPUT
+          "PROJECT_DIR=$($xml.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Setup Haxe
-        uses: krdlab/setup-haxe@v1
-        with:
-          haxe-version: '4.3.4'
+      - name: Install Haxe 4.3.4
+        shell: pwsh
+        run: |
+          $url = "https://github.com/HaxeFoundation/haxe/releases/download/4.3.4/haxe-4.3.4-win64.zip"
+          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\haxe.zip"
+          Expand-Archive -Path "$env:RUNNER_TEMP\haxe.zip" -DestinationPath "$env:RUNNER_TEMP\haxe" -Force
+          $haxeDir = Get-ChildItem "$env:RUNNER_TEMP\haxe" -Directory | Select-Object -First 1
+          "$($haxeDir.FullName)" | Out-File -FilePath $env:GITHUB_PATH -Append
+          & "$($haxeDir.FullName)\haxe.exe" -version
 
       - name: Install Haxelibs
         shell: pwsh
         run: |
-          $dir = Join-Path $env:RUNNER_TEMP "haxelib"
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          haxelib setup $dir
-          foreach ($lib in @('lime', 'openfl', 'flixel', 'flixel-addons', 'flixel-ui', 'hscript')) {
-            haxelib install $lib --always
-          }
+          $repo = "$env:RUNNER_TEMP\haxelib"
+          New-Item -ItemType Directory -Force -Path $repo | Out-Null
+          haxelib setup $repo
+          haxelib install lime --always
+          haxelib install openfl --always
+          haxelib install flixel --always
+          haxelib install flixel-addons --always
+          haxelib install flixel-ui --always
+          haxelib install hscript --always
           haxelib run lime setup -y
 
       - name: Build Windows EXE
         shell: pwsh
         run: |
-          $log = Join-Path $env:RUNNER_TEMP "win-build.log"
-          Push-Location "${{ steps.locate_xml.outputs.project_dir }}"
-          haxelib run lime build windows -release 2>&1 | Tee-Object -FilePath $log
-          $code = $LASTEXITCODE
-          Pop-Location
-          if ($code -ne 0) {
-            Write-Host "=== WINDOWS ERRORS ==="
-            Select-String -Path $log -Pattern "Error:|error:|Missing |Unknown identifier|cannot find|not found" | Select-Object -Last 40
-            exit $code
-          }
+          Set-Location $env:PROJECT_DIR
+          haxelib run lime build windows -release
 
       - name: Upload Windows Artifacts
         if: always()
@@ -68,14 +62,6 @@ jobs:
           path: |
             export/**/windows/bin/**
             **/export/**/windows/bin/**
-          if-no-files-found: warn
-
-      - name: Upload Windows Log
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: BoxCity-WeekBox-Windows-Log
-          path: ${{ runner.temp }}/win-build.log
           if-no-files-found: warn
 
   android:
@@ -90,19 +76,14 @@ jobs:
             mkdir -p .extracted
             unzip -q -o BoxcityEngineV3_Full_PreAlpha.zip -d .extracted
           fi
-
-      - name: Locate Project.xml
-        id: locate_xml
-        run: |
           XML_PATH=$(find . -iname "project.xml" 2>/dev/null | head -n 1)
           if [ -z "$XML_PATH" ]; then
-            echo "::error::Project.xml not found anywhere in the repo (or inside the zip)."
+            echo "::error::Project.xml not found"
             exit 1
           fi
-          echo "Found Project.xml at: $XML_PATH"
-          echo "project_dir=$(dirname "$XML_PATH")" >> "$GITHUB_OUTPUT"
+          echo "PROJECT_DIR=$(dirname "$XML_PATH")" >> "$GITHUB_ENV"
 
-      - name: Setup Java
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
@@ -110,24 +91,30 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
-        continue-on-error: true
         with:
           api-level: 33
 
-      - name: Setup Haxe
-        uses: krdlab/setup-haxe@v1
-        with:
-          haxe-version: '4.3.4'
+      - name: Install Haxe 4.3.4
+        run: |
+          curl -fsSL -o /tmp/haxe.tar.gz "https://github.com/HaxeFoundation/haxe/releases/download/4.3.4/haxe-4.3.4-linux64.tar.gz"
+          mkdir -p /tmp/haxe
+          tar -xzf /tmp/haxe.tar.gz -C /tmp/haxe --strip-components=1
+          echo "/tmp/haxe" >> "$GITHUB_PATH"
+          /tmp/haxe/haxe -version
 
       - name: Install Haxelibs & Configure Lime
         run: |
-          DIR="$RUNNER_TEMP/haxelib"
-          mkdir -p "$DIR"
-          haxelib setup "$DIR"
-          for lib in lime openfl flixel flixel-addons flixel-ui hscript; do
-            haxelib install "$lib" --always
-          done
+          REPO="$RUNNER_TEMP/haxelib"
+          mkdir -p "$REPO"
+          haxelib setup "$REPO"
+          haxelib install lime --always
+          haxelib install openfl --always
+          haxelib install flixel --always
+          haxelib install flixel-addons --always
+          haxelib install flixel-ui --always
+          haxelib install hscript --always
           haxelib run lime setup -y
+
           SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           NDK_DIR="${ANDROID_NDK_HOME:-$(ls -d "$SDK_DIR"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)}"
           mkdir -p "$HOME/.lime"
@@ -141,14 +128,8 @@ jobs:
 
       - name: Build Android APK
         run: |
-          LOG="$RUNNER_TEMP/android-build.log"
-          (cd "${{ steps.locate_xml.outputs.project_dir }}" && haxelib run lime build android -release) 2>&1 | tee "$LOG"
-          CODE=${PIPESTATUS[0]}
-          if [ "$CODE" -ne 0 ]; then
-            echo "=== ANDROID ERRORS ==="
-            grep -iE "error:|missing|not found|lime setup" "$LOG" | tail -n 40 || true
-            exit "$CODE"
-          fi
+          cd "$PROJECT_DIR"
+          haxelib run lime build android -release
 
       - name: Upload Android Artifacts
         if: always()
@@ -158,12 +139,4 @@ jobs:
           path: |
             export/**/android/bin/**/*.apk
             **/export/**/android/bin/**/*.apk
-          if-no-files-found: warn
-
-      - name: Upload Android Log
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: BoxCity-WeekBox-Android-Log
-          path: ${{ runner.temp }}/android-build.log
           if-no-files-found: warn
