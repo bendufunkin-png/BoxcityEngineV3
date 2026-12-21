@@ -1,186 +1,66 @@
-package;
+name: Build WeekBox
 
-import flixel.FlxG;
-import flixel.FlxSprite;
-import flixel.FlxState;
-import flixel.text.FlxText;
-import flixel.util.FlxColor;
-import haxe.Json;
-import haxe.io.Path;
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
 
-#if sys
-import sys.FileSystem;
-import sys.io.File;
-#end
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: krdlab/setup-haxe@v1
+        with:
+          haxe-version: '4.3.4'
+      - name: Install Haxelibs
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "haxelib"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          haxelib setup $dir
+          foreach ($lib in @('lime', 'openfl', 'flixel')) {
+            haxelib install $lib --always
+          }
+          haxelib run lime setup -y
+      - name: Build Windows
+        shell: pwsh
+        run: haxelib run lime build windows -release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WeekBox-Windows
+          path: export/release/windows/bin/**
+          if-no-files-found: warn
 
-typedef ModEntry = {
-	var folder:String;
-	var name:String;
-	var description:String;
-	var path:String;
-}
-
-class WeekBoxState extends FlxState
-{
-	var mods:Array<ModEntry> = [];
-	var curSelected:Int = 0;
-	var listTexts:Array<FlxText> = [];
-	var descText:FlxText;
-	var statusText:FlxText;
-	var modsRoot:String = "mods";
-
-	override public function create():Void
-	{
-		super.create();
-		bgColor = 0xFF12121A;
-
-		var title = new FlxText(40, 28, FlxG.width - 80, "BOXCITY WEEKBOX", 36);
-		title.color = 0xFFFFB74D;
-		add(title);
-
-		var subtitle = new FlxText(40, 76, FlxG.width - 80, "UP/DOWN: Select Mod  |  ENTER: Play Mod  |  E: Open Engine", 18);
-		subtitle.color = 0xFFB0BEC5;
-		add(subtitle);
-
-		var panel = new FlxSprite(40, 120);
-		panel.makeGraphic(560, 440, 0xFF1E1E2E);
-		add(panel);
-
-		var infoPanel = new FlxSprite(630, 120);
-		infoPanel.makeGraphic(610, 440, 0xFF1E1E2E);
-		add(infoPanel);
-
-		descText = new FlxText(660, 150, 550, "", 22);
-		descText.color = FlxColor.WHITE;
-		add(descText);
-
-		statusText = new FlxText(40, 590, FlxG.width - 80, "Scanning mods/...", 20);
-		statusText.color = 0xFF81C784;
-		add(statusText);
-
-		loadMods();
-		buildList();
-		updateSelection();
-	}
-
-	function loadMods():Void
-	{
-		mods = [];
-		#if sys
-		var candidateDirs = ["mods"];
-		#if android
-		var appStorage = lime.system.System.applicationStorageDirectory;
-		if (appStorage != null && appStorage.length > 0)
-			candidateDirs.unshift(Path.join([appStorage, "mods"]));
-		#end
-
-		var foundDir:String = null;
-		for (dir in candidateDirs)
-		{
-			if (FileSystem.exists(dir) && FileSystem.isDirectory(dir))
-			{
-				foundDir = dir;
-				break;
-			}
-		}
-
-		if (foundDir == null)
-		{
-			modsRoot = candidateDirs[0];
-			try FileSystem.createDirectory(modsRoot) catch (_:Dynamic) {}
-			statusText.text = 'Created "$modsRoot/". Drop mods inside and reopen.';
-			return;
-		}
-
-		modsRoot = foundDir;
-		for (entry in FileSystem.readDirectory(modsRoot))
-		{
-			var fullPath = Path.join([modsRoot, entry]);
-			if (!FileSystem.isDirectory(fullPath)) continue;
-
-			var name = entry;
-			var desc = "No pack.json found.";
-			var packPath = Path.join([fullPath, "pack.json"]);
-			if (FileSystem.exists(packPath))
-			{
-				try
-				{
-					var data:Dynamic = Json.parse(File.getContent(packPath));
-					if (data.name != null) name = Std.string(data.name);
-					if (data.description != null) desc = Std.string(data.description);
-				}
-				catch (_:Dynamic)
-				{
-					desc = "Invalid pack.json";
-				}
-			}
-			mods.push({ folder: entry, name: name, description: desc, path: fullPath });
-		}
-		statusText.text = 'Found ${mods.length} mod(s) in "$modsRoot/"';
-		#end
-	}
-
-	function buildList():Void
-	{
-		if (mods.length == 0)
-		{
-			var empty = new FlxText(70, 155, 500, "No mods found in mods/", 24);
-			empty.color = 0xFF90A4AE;
-			add(empty);
-			listTexts.push(empty);
-			return;
-		}
-		for (i in 0...mods.length)
-		{
-			var txt = new FlxText(70, 150 + (i * 44), 500, mods[i].name, 26);
-			txt.color = FlxColor.WHITE;
-			add(txt);
-			listTexts.push(txt);
-		}
-	}
-
-	function updateSelection():Void
-	{
-		if (mods.length == 0)
-		{
-			descText.text = "Press [E] to open the built-in Engine.\nOr add folders to mods/ with pack.json.";
-			return;
-		}
-		for (i in 0...listTexts.length)
-		{
-			listTexts[i].color = (i == curSelected) ? 0xFFFFB74D : FlxColor.WHITE;
-			listTexts[i].text = (i == curSelected ? "> " : "  ") + mods[i].name;
-		}
-		var m = mods[curSelected];
-		descText.text = m.name + "\n\nFolder: " + m.folder + "\n\n" + m.description + "\n\n[ENTER] Play Mod\n[E] Open Engine";
-	}
-
-	override public function update(elapsed:Float):Void
-	{
-		super.update(elapsed);
-
-		if (mods.length > 0)
-		{
-			if (FlxG.keys.justPressed.UP || FlxG.keys.justPressed.W)
-			{
-				curSelected = (curSelected - 1 + mods.length) % mods.length;
-				updateSelection();
-			}
-			else if (FlxG.keys.justPressed.DOWN || FlxG.keys.justPressed.S)
-			{
-				curSelected = (curSelected + 1) % mods.length;
-				updateSelection();
-			}
-			else if (FlxG.keys.justPressed.ENTER)
-			{
-				var chosen = mods[curSelected];
-				FlxG.switchState(new EngineState(chosen.folder, chosen.path));
-			}
-		}
-
-		if (FlxG.keys.justPressed.E)
-		{
-			FlxG.switchState(new EngineState(null, null));
-		}
-	}
-}
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          api-level: 33
+      - uses: krdlab/setup-haxe@v1
+        with:
+          haxe-version: '4.3.4'
+      - name: Install Haxelibs & Configure Lime
+        run: |
+          DIR="$RUNNER_TEMP/haxelib"
+          mkdir -p "$DIR"
+          haxelib setup "$DIR"
+          for lib in lime openfl flixel; do
+            haxelib install "$lib" --always
+          done
+          haxelib run lime setup -y
+          haxelib run lime config ANDROID_SDK "${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          haxelib run lime config JAVA_HOME "$JAVA_HOME"
+      - name: Build Android
+        run: haxelib run lime build android -release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WeekBox-Android
+          path: export/release/android/bin/**/*.apk
+          if-no-files-found: warn
