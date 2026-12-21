@@ -18,7 +18,10 @@ jobs:
             Expand-Archive -Path "BoxcityEngineV3_Full_PreAlpha.zip" -DestinationPath ".extracted" -Force
           }
           $xml = Get-ChildItem -Recurse -Filter "Project.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $xml) { Write-Error "Project.xml not found"; exit 1 }
+          if (-not $xml) {
+            Write-Error "Project.xml not found"
+            exit 1
+          }
           "PROJECT_DIR=$($xml.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Install Haxe 4.3.4
@@ -33,19 +36,42 @@ jobs:
           "$($haxeExe.DirectoryName)" | Out-File -FilePath $env:GITHUB_PATH -Append
           & $haxeExe.FullName -version
 
+      - name: Cache Haxelibs (Windows)
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/haxelib-cache
+          key: haxelib-win-4.3.4-lime-openfl-flixel
+
       - name: Install Haxelibs
         shell: pwsh
         run: |
           $env:PATH = "$env:HAXE_BIN;$env:PATH"
           Set-Location $env:PROJECT_DIR
-          haxelib help
-          if (-not (Test-Path ".haxelib")) { haxelib newrepo }
-          haxelib install lime --always
-          haxelib install openfl --always
-          haxelib install flixel --always
-          haxelib install flixel-addons --always
-          haxelib install flixel-ui --always
-          haxelib install hscript --always
+          $cacheDir = Join-Path $env:RUNNER_TEMP "haxelib-cache"
+
+          if (-not (Test-Path ".haxelib")) {
+            haxelib newrepo
+            if ($LASTEXITCODE -ne 0) { Write-Error "haxelib newrepo failed"; exit 1 }
+          }
+
+          if ((Test-Path $cacheDir) -and (Get-ChildItem $cacheDir -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0) {
+            Copy-Item -Path "$cacheDir\*" -Destination ".haxelib" -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
+          $libs = @('lime', 'openfl', 'flixel', 'flixel-addons', 'flixel-ui', 'hscript')
+          foreach ($lib in $libs) {
+            Write-Host "=== Installing $lib ==="
+            haxelib install $lib --always
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "ERROR: $lib failed"
+              haxelib list
+              exit 1
+            }
+          }
+
+          New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+          Copy-Item -Path ".haxelib\*" -Destination $cacheDir -Recurse -Force -ErrorAction SilentlyContinue
+
           haxelib list
           haxelib run lime setup -y
 
@@ -53,8 +79,15 @@ jobs:
         shell: pwsh
         run: |
           $env:PATH = "$env:HAXE_BIN;$env:PATH"
+          $log = Join-Path $env:RUNNER_TEMP "win-build.log"
           Set-Location $env:PROJECT_DIR
-          haxelib run lime build windows -release
+          haxelib run lime build windows -release 2>&1 | Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Write-Host "=== LAST 60 LINES (WINDOWS) ==="
+            Get-Content $log -Tail 60
+            exit $code
+          }
 
       - name: Upload Windows Artifacts
         if: always()
@@ -64,6 +97,14 @@ jobs:
           path: |
             export/**/windows/bin/**
             **/export/**/windows/bin/**
+          if-no-files-found: warn
+
+      - name: Upload Windows Log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BoxCity-WeekBox-Windows-Log
+          path: ${{ runner.temp }}/win-build.log
           if-no-files-found: warn
 
   android:
@@ -79,7 +120,10 @@ jobs:
             unzip -q -o BoxcityEngineV3_Full_PreAlpha.zip -d .extracted
           fi
           XML_PATH=$(find . -iname "project.xml" 2>/dev/null | head -n 1)
-          if [ -z "$XML_PATH" ]; then echo "::error::Project.xml not found"; exit 1; fi
+          if [ -z "$XML_PATH" ]; then
+            echo "::error::Project.xml not found"
+            exit 1
+          fi
           echo "PROJECT_DIR=$(dirname "$XML_PATH")" >> "$GITHUB_ENV"
 
       - name: Setup Java 17
@@ -90,6 +134,7 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        continue-on-error: true
         with:
           api-level: 33
 
@@ -101,37 +146,73 @@ jobs:
           echo "/tmp/haxe" >> "$GITHUB_PATH"
           /tmp/haxe/haxe -version
 
+      - name: Cache Haxelibs (Android)
+        uses: actions/cache@v4
+        with:
+          path: /tmp/haxelib-cache
+          key: haxelib-linux-4.3.4-lime-openfl-flixel
+
       - name: Install Haxelibs & Configure Lime
         run: |
           export PATH="/tmp/haxe:$PATH"
           cd "$PROJECT_DIR"
-          haxelib help
-          if [ ! -d ".haxelib" ]; then haxelib newrepo; fi
-          haxelib install lime --always
-          haxelib install openfl --always
-          haxelib install flixel --always
-          haxelib install flixel-addons --always
-          haxelib install flixel-ui --always
-          haxelib install hscript --always
+          CACHE_DIR="/tmp/haxelib-cache"
+
+          if [ ! -d ".haxelib" ]; then
+            haxelib newrepo
+          fi
+
+          if [ -d "$CACHE_DIR" ] && [ "$(ls -A "$CACHE_DIR" 2>/dev/null)" ]; then
+            cp -r "$CACHE_DIR"/* .haxelib/ 2>/dev/null || true
+          fi
+
+          for lib in lime openfl flixel flixel-addons flixel-ui hscript; do
+            echo "=== Installing $lib ==="
+            haxelib install "$lib" --always || { haxelib list; exit 1; }
+          done
+
+          mkdir -p "$CACHE_DIR"
+          cp -r .haxelib/* "$CACHE_DIR"/ 2>/dev/null || true
+
           haxelib list
           haxelib run lime setup -y
 
-          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          NDK_DIR="${ANDROID_NDK_HOME:-$(ls -d "$SDK_DIR"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)}"
+          SDK_DIR=""
+          for d in "$ANDROID_SDK_ROOT" "$ANDROID_HOME" "/usr/local/lib/android/sdk"; do
+            if [ -n "$d" ] && [ -d "$d" ]; then SDK_DIR="$d"; break; fi
+          done
+          echo "Using SDK_DIR=$SDK_DIR"
+
+          NDK_DIR=""
+          if [ -n "$ANDROID_NDK_HOME" ] && [ -d "$ANDROID_NDK_HOME" ]; then
+            NDK_DIR="$ANDROID_NDK_HOME"
+          elif [ -n "$SDK_DIR" ] && [ -d "$SDK_DIR/ndk" ]; then
+            NDK_DIR=$(ls -d "$SDK_DIR"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          echo "Using NDK_DIR=$NDK_DIR"
+
           mkdir -p "$HOME/.lime"
-          cat > "$HOME/.lime/config.xml" <<EOF
-          <section>
-            <set name="android.sdk" value="$SDK_DIR" />
-            <set name="android.ndk" value="$NDK_DIR" />
-            <set name="java.home" value="$JAVA_HOME" />
-          </section>
-          EOF
+          {
+            echo "<section>"
+            [ -n "$SDK_DIR" ] && echo "  <set name=\"android.sdk\" value=\"$SDK_DIR\" />"
+            [ -n "$NDK_DIR" ] && echo "  <set name=\"android.ndk\" value=\"$NDK_DIR\" />"
+            [ -n "$JAVA_HOME" ] && echo "  <set name=\"java.home\" value=\"$JAVA_HOME\" />"
+            echo "</section>"
+          } > "$HOME/.lime/config.xml"
+          cat "$HOME/.lime/config.xml"
 
       - name: Build Android APK
         run: |
           export PATH="/tmp/haxe:$PATH"
+          LOG="$RUNNER_TEMP/android-build.log"
           cd "$PROJECT_DIR"
-          haxelib run lime build android -release
+          haxelib run lime build android -release 2>&1 | tee "$LOG"
+          CODE=${PIPESTATUS[0]}
+          if [ "$CODE" -ne 0 ]; then
+            echo "=== LAST 60 LINES (ANDROID) ==="
+            tail -n 60 "$LOG" || true
+            exit "$CODE"
+          fi
 
       - name: Upload Android Artifacts
         if: always()
@@ -141,4 +222,12 @@ jobs:
           path: |
             export/**/android/bin/**/*.apk
             **/export/**/android/bin/**/*.apk
+          if-no-files-found: warn
+
+      - name: Upload Android Log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BoxCity-WeekBox-Android-Log
+          path: ${{ runner.temp }}/android-build.log
           if-no-files-found: warn
