@@ -5,15 +5,21 @@ on:
   push:
     branches: [ main ]
 
+defaults:
+  run:
+    working-directory: BoxcityEngineV3
+
 jobs:
   build-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Setup Haxe
         uses: krdlab/setup-haxe@v1
         with:
           haxe-version: '4.3.4'
+
       - name: Install Haxelibs
         run: |
           haxelib install lime --always
@@ -23,28 +29,36 @@ jobs:
           haxelib install flixel-ui --always
           haxelib install hscript --always
           haxelib run lime setup -y
+
       - name: Build Windows EXE
         run: haxelib run lime build windows -release
+
       - name: Upload Windows Build
         uses: actions/upload-artifact@v4
         with:
           name: BoxcityEngineV3-Windows
-          path: export/release/windows/bin/
+          path: BoxcityEngineV3/export/release/windows/bin/
           if-no-files-found: error
 
   build-android:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Setup Haxe
         uses: krdlab/setup-haxe@v1
         with:
           haxe-version: '4.3.4'
+
       - name: Install Haxelibs
         run: |
           haxelib install lime --always
@@ -54,11 +68,13 @@ jobs:
           haxelib install flixel-ui --always
           haxelib install hscript --always
           haxelib run lime setup -y
+
       - name: Build Android APK
         run: haxelib run lime build android -release
+
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
           name: BoxcityEngineV3-Android
-          path: export/release/android/bin/app/build/outputs/apk/
+          path: BoxcityEngineV3/export/release/android/bin/app/build/outputs/apk/
           if-no-files-found: error
