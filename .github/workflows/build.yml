@@ -31,15 +31,23 @@ jobs:
           haxelib run lime setup -y
 
       - name: Build Windows EXE
-        working-directory: BoxcityEngineV3
-        run: haxelib run lime build windows -release
+        shell: pwsh
+        run: |
+          if (Test-Path "Project.xml") { $projDir = "." }
+          elseif (Test-Path "BoxcityEngineV3/Project.xml") { $projDir = "BoxcityEngineV3" }
+          else { Write-Error "Project.xml not found"; exit 1 }
+          Push-Location $projDir
+          haxelib run lime build windows -release -verbose
+          Pop-Location
 
       - name: Upload Windows Build
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: BoxcityEngineV3-Windows
-          path: BoxcityEngineV3/export/release/windows/bin/**
+          path: |
+            export/**/windows/bin/**
+            BoxcityEngineV3/export/**/windows/bin/**
           if-no-files-found: warn
 
   build-android:
@@ -72,13 +80,18 @@ jobs:
           haxelib run lime setup -y
 
       - name: Build Android APK
-        working-directory: BoxcityEngineV3
-        run: haxelib run lime build android
+        run: |
+          if [ -f "Project.xml" ]; then PROJ_DIR=".";
+          elif [ -f "BoxcityEngineV3/Project.xml" ]; then PROJ_DIR="BoxcityEngineV3";
+          else echo "Project.xml not found"; exit 1; fi
+          (cd "$PROJ_DIR" && haxelib run lime build android -verbose)
 
       - name: Upload Android APK
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: BoxcityEngineV3-Android
-          path: BoxcityEngineV3/export/debug/android/bin/**/*.apk
+          path: |
+            export/**/android/bin/**/*.apk
+            BoxcityEngineV3/export/**/android/bin/**/*.apk
           if-no-files-found: warn
