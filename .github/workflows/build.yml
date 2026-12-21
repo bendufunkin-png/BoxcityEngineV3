@@ -33,12 +33,19 @@ jobs:
       - name: Build Windows EXE
         shell: pwsh
         run: |
-          if (Test-Path "Project.xml") { $projDir = "." }
-          elseif (Test-Path "BoxcityEngineV3/Project.xml") { $projDir = "BoxcityEngineV3" }
-          else { Write-Error "Project.xml not found"; exit 1 }
-          Push-Location $projDir
+          $xml = Get-ChildItem -Recurse -Filter "Project.xml" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $xml) {
+            Write-Host "Repo contents (top 2 levels):"
+            Get-ChildItem -Depth 2 | Select-Object FullName
+            Write-Error "Project.xml not found anywhere in checked-out repo"
+            exit 1
+          }
+          Write-Host "Using project file: $($xml.FullName)"
+          Push-Location $xml.DirectoryName
           haxelib run lime build windows -release -verbose
+          $code = $LASTEXITCODE
           Pop-Location
+          exit $code
 
       - name: Upload Windows Build
         if: always()
@@ -46,8 +53,7 @@ jobs:
         with:
           name: BoxcityEngineV3-Windows
           path: |
-            export/**/windows/bin/**
-            BoxcityEngineV3/export/**/windows/bin/**
+            **/export/**/windows/bin/**
           if-no-files-found: warn
 
   build-android:
@@ -81,9 +87,15 @@ jobs:
 
       - name: Build Android APK
         run: |
-          if [ -f "Project.xml" ]; then PROJ_DIR=".";
-          elif [ -f "BoxcityEngineV3/Project.xml" ]; then PROJ_DIR="BoxcityEngineV3";
-          else echo "Project.xml not found"; exit 1; fi
+          XML_PATH=$(find . -maxdepth 4 -iname "project.xml" | head -n 1)
+          if [ -z "$XML_PATH" ]; then
+            echo "Repo contents (top 2 levels):"
+            find . -maxdepth 2 -print
+            echo "::error::Project.xml not found anywhere in checked-out repo"
+            exit 1
+          fi
+          PROJ_DIR=$(dirname "$XML_PATH")
+          echo "Using project file: $XML_PATH"
           (cd "$PROJ_DIR" && haxelib run lime build android -verbose)
 
       - name: Upload Android APK
@@ -92,6 +104,5 @@ jobs:
         with:
           name: BoxcityEngineV3-Android
           path: |
-            export/**/android/bin/**/*.apk
-            BoxcityEngineV3/export/**/android/bin/**/*.apk
+            **/export/**/android/bin/**/*.apk
           if-no-files-found: warn
