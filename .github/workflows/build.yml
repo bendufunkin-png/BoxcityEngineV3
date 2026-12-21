@@ -21,40 +21,37 @@ jobs:
           if (-not $xml) { Write-Error "Project.xml not found"; exit 1 }
           "PROJECT_DIR=$($xml.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Install Haxe 4.3.4
-        shell: pwsh
-        run: |
-          $url = "https://github.com/HaxeFoundation/haxe/releases/download/4.3.4/haxe-4.3.4-win64.zip"
-          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\haxe.zip"
-          Expand-Archive -Path "$env:RUNNER_TEMP\haxe.zip" -DestinationPath "$env:RUNNER_TEMP\haxe" -Force
-          $haxeExe = Get-ChildItem "$env:RUNNER_TEMP\haxe" -Recurse -Filter "haxe.exe" | Select-Object -First 1
-          if (-not $haxeExe) { Write-Error "haxe.exe not found"; exit 1 }
-          "HAXE_BIN=$($haxeExe.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "$($haxeExe.DirectoryName)" | Out-File -FilePath $env:GITHUB_PATH -Append
-          & $haxeExe.FullName -version
+      - name: Setup Haxe 4.3.4
+        uses: krdlab/setup-haxe@v1
+        with:
+          haxe-version: '4.3.4'
 
       - name: Install Haxelibs
         shell: pwsh
         run: |
-          $env:PATH = "$env:HAXE_BIN;$env:PATH"
-          Set-Location $env:PROJECT_DIR
-          if (-not (Test-Path ".haxelib")) { haxelib newrepo }
+          $repo = Join-Path $env:RUNNER_TEMP "haxelib-repo"
+          New-Item -ItemType Directory -Force -Path $repo | Out-Null
+          haxelib setup $repo
 
-          $libs = @('lime', 'openfl', 'flixel', 'flixel-addons', 'flixel-ui', 'hscript')
-          foreach ($lib in $libs) {
-            $ok = $false
-            for ($try = 1; $try -le 3; $try++) {
-              Write-Host "=== Installing $lib (attempt $try) ==="
-              haxelib install $lib --always
-              if ($LASTEXITCODE -eq 0) { $ok = $true; break }
-              Start-Sleep -Seconds 5
-            }
-            if (-not $ok) {
-              Write-Error "HAXELIB FAILED ON: $lib"
-              haxelib list
-              exit 1
+          function Install-Lib($name, $gitUrl) {
+            Write-Host "=== Installing $name ==="
+            haxelib install $name --always --quiet
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "Registry failed for $name, cloning from GitHub..."
+              haxelib git $name $gitUrl --always --quiet
+              if ($LASTEXITCODE -ne 0) {
+                Write-Error "FAILED BOTH REGISTRY AND GIT FOR: $name"
+                exit 1
+              }
             }
           }
+
+          Install-Lib "lime" "https://github.com/openfl/lime.git"
+          Install-Lib "openfl" "https://github.com/openfl/openfl.git"
+          Install-Lib "flixel" "https://github.com/HaxeFlixel/flixel.git"
+          Install-Lib "flixel-addons" "https://github.com/HaxeFlixel/flixel-addons.git"
+          Install-Lib "flixel-ui" "https://github.com/HaxeFlixel/flixel-ui.git"
+          Install-Lib "hscript" "https://github.com/HaxeFoundation/hscript.git"
 
           haxelib list
           "y" | haxelib run lime setup
@@ -62,7 +59,6 @@ jobs:
       - name: Build Windows EXE
         shell: pwsh
         run: |
-          $env:PATH = "$env:HAXE_BIN;$env:PATH"
           $log = Join-Path $env:RUNNER_TEMP "win-build.log"
           Set-Location $env:PROJECT_DIR
           haxelib run lime build windows -release 2>&1 | Tee-Object -FilePath $log
@@ -118,36 +114,33 @@ jobs:
         with:
           api-level: 33
 
-      - name: Install Haxe 4.3.4
-        run: |
-          curl -fsSL -o /tmp/haxe.tar.gz "https://github.com/HaxeFoundation/haxe/releases/download/4.3.4/haxe-4.3.4-linux64.tar.gz"
-          mkdir -p /tmp/haxe
-          tar -xzf /tmp/haxe.tar.gz -C /tmp/haxe --strip-components=1
-          echo "/tmp/haxe" >> "$GITHUB_PATH"
-          /tmp/haxe/haxe -version
+      - name: Setup Haxe 4.3.4
+        uses: krdlab/setup-haxe@v1
+        with:
+          haxe-version: '4.3.4'
 
       - name: Install Haxelibs & Configure Lime
         run: |
-          export PATH="/tmp/haxe:$PATH"
-          cd "$PROJECT_DIR"
-          if [ ! -d ".haxelib" ]; then haxelib newrepo; fi
+          REPO="$RUNNER_TEMP/haxelib-repo"
+          mkdir -p "$REPO"
+          haxelib setup "$REPO"
 
-          for lib in lime openfl flixel flixel-addons flixel-ui hscript; do
-            ok=0
-            for try in 1 2 3; do
-              echo "=== Installing $lib (attempt $try) ==="
-              if haxelib install "$lib" --always; then
-                ok=1
-                break
-              fi
-              sleep 5
-            done
-            if [ "$ok" -ne 1 ]; then
-              echo "::error::HAXELIB FAILED ON: $lib"
-              haxelib list
-              exit 1
+          install_lib() {
+            NAME="$1"
+            URL="$2"
+            echo "=== Installing $NAME ==="
+            if ! haxelib install "$NAME" --always --quiet; then
+              echo "Registry failed for $NAME, cloning from GitHub..."
+              haxelib git "$NAME" "$URL" --always --quiet
             fi
-          done
+          }
+
+          install_lib "lime" "https://github.com/openfl/lime.git"
+          install_lib "openfl" "https://github.com/openfl/openfl.git"
+          install_lib "flixel" "https://github.com/HaxeFlixel/flixel.git"
+          install_lib "flixel-addons" "https://github.com/HaxeFlixel/flixel-addons.git"
+          install_lib "flixel-ui" "https://github.com/HaxeFlixel/flixel-ui.git"
+          install_lib "hscript" "https://github.com/HaxeFoundation/hscript.git"
 
           haxelib list
           yes | haxelib run lime setup || true
@@ -174,7 +167,6 @@ jobs:
 
       - name: Build Android APK
         run: |
-          export PATH="/tmp/haxe:$PATH"
           LOG="$RUNNER_TEMP/android-build.log"
           cd "$PROJECT_DIR"
           haxelib run lime build android -release 2>&1 | tee "$LOG"
